@@ -1,0 +1,423 @@
+"""LAN transport: versioned, length-prefixed JSON over TCP.
+
+The host runs the only rules engine. Clients transmit controls and card slots.
+Reader threads never mutate game objects; a bounded queue feeds the tick thread.
+"""
+
+from dataclasses import dataclass, field
+import json
+import math
+import queue
+import socket
+import struct
+import threading
+import time
+
+from .engine import BOT_NAMES, PLAYER_COUNT, Bot, Match
+from . import VERSION
+
+PORT = 47821
+PROTOCOL = 2
+MAX_FRAME = 262144
+
+
+class RoomJoinError(ConnectionError):
+    """A readable refusal from the host, distinct from socket failures."""
+
+
+def encode(message):
+    raw = json.dumps(message, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if not 0 < len(raw) <= MAX_FRAME:
+        raise ValueError("Сообщение слишком большое")
+    return struct.pack("!I", len(raw)) + raw
+
+
+class Frames:
+    """Handles fragmented headers, partial payloads and coalesced TCP packets."""
+
+    def __init__(self):
+        self.buffer = bytearray()
+
+    def feed(self, chunk):
+        self.buffer.extend(chunk)
+        messages = []
+        while len(self.buffer) >= 4:
+            size = struct.unpack("!I", self.buffer[:4])[0]
+            if not 0 < size <= MAX_FRAME:
+                raise ValueError("Некорректный размер сообщения")
+            if len(self.buffer) < size + 4:
+                break
+            raw = bytes(self.buffer[4:size + 4])
+            del self.buffer[:size + 4]
+            message = json.loads(raw)
+            if not isinstance(message, dict):
+                raise ValueError("Ожидалось JSON-сообщение")
+            messages.append(message)
+        return messages
+
+
+def receive_one(sock):
+    # Read exactly one frame. Reading arbitrary chunks here and throwing away
+    # the temporary Frames buffer lost coalesced bytes from the next message.
+    def exact(size):
+        result = bytearray()
+        while len(result) < size:
+            chunk = sock.recv(size - len(result))
+            if not chunk:
+                raise ConnectionError("Соединение закрыто")
+            result.extend(chunk)
+        return bytes(result)
+    header = exact(4)
+    size = struct.unpack("!I", header)[0]
+    if not 0 < size <= MAX_FRAME:
+        raise ValueError("Некорректный размер сообщения")
+    return Frames().feed(header + exact(size))[0]
+
+
+def local_addresses():
+    """Best-effort route detection; no internet request or data is sent."""
+    addresses = []
+    for target in ("192.0.2.1", "8.8.8.8"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect((target, 80))
+                ip = sock.getsockname()[0]
+                if ip not in addresses and not ip.startswith("127."):
+                    addresses.append(ip)
+        except OSError:
+            pass
+    try:
+        for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = item[4][0]
+            if ip not in addresses and not ip.startswith("127."):
+                addresses.append(ip)
+    except OSError:
+        pass
+    return addresses
+
+
+@dataclass
+class Peer:
+    sock: socket.socket
+    index: int
+    name: str
+    alive: bool = True
+    last_seen: float = field(default_factory=time.monotonic)
+
+
+class GameServer:
+    def __init__(self, host="0.0.0.0", port=PORT, seed=None):
+        self.host, self.port = host, port
+        self.match = Match(seed)
+        self.bots = [Bot(i, seed) for i in range(PLAYER_COUNT)]
+        self.inbox = queue.Queue(maxsize=1024)
+        self.peers = {}
+        self.stop_event = threading.Event()
+        self.listener = None
+        self.thread = None
+        self.accept_thread = None
+        self.error = ""
+
+    def start(self):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((self.host, self.port))
+            listener.listen(PLAYER_COUNT + 1)
+            listener.settimeout(.25)
+        except OSError:
+            listener.close()
+            raise
+        self.listener = listener
+        self.port = listener.getsockname()[1]
+        self.accept_thread = threading.Thread(target=self._accept, daemon=True, name="arena-accept")
+        self.thread = threading.Thread(target=self._run, daemon=True, name="arena-server")
+        self.thread.start()
+        self.accept_thread.start()
+        return self
+
+    def _accept(self):
+        while not self.stop_event.is_set():
+            try:
+                sock, _ = self.listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            # A silent connection must not block simulation or other handshakes.
+            threading.Thread(target=self._handshake, args=(sock,), daemon=True).start()
+
+    def _handshake(self, sock):
+        try:
+            sock.settimeout(3)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            hello = receive_one(sock)
+            if hello.get("type") != "hello" or hello.get("protocol") != PROTOCOL:
+                sock.sendall(encode(dict(type="error", message=f"Разные версии игры. У хоста v{VERSION}; "
+                                        "скачайте одинаковый новый архив и перезапустите игру на обоих ноутбуках.")))
+                sock.close()
+                return
+            name = hello.get("name", "Игрок")
+            name = name if isinstance(name, str) else "Игрок"
+            name = "".join(c for c in name if c.isprintable()).strip()[:18] or "Игрок"
+            if self.stop_event.is_set():
+                sock.close()
+                return
+            self.inbox.put_nowait(("join", sock, name))
+        except (OSError, ValueError, queue.Full):
+            sock.close()
+
+    def _read(self, peer):
+        frames = Frames()
+        try:
+            while peer.alive and not self.stop_event.is_set():
+                try:
+                    chunk = peer.sock.recv(8192)
+                except socket.timeout:
+                    continue
+                if not chunk:
+                    break
+                for message in frames.feed(chunk):
+                    self.inbox.put_nowait(("message", peer, message))
+        except (OSError, ValueError, queue.Full):
+            pass
+        finally:
+            peer.alive = False
+
+    @staticmethod
+    def _send(peer, message):
+        try:
+            peer.sock.sendall(encode(message))
+            return True
+        except (OSError, ValueError):
+            peer.alive = False
+            return False
+
+    def _join(self, sock, name):
+        free = next((index for index in range(PLAYER_COUNT) if index not in self.peers), None)
+        if free is None or self.match.phase != "waiting":
+            message = "Комната заполнена: все 9 мест заняты." if free is None else "Матч уже начался. Хосту нужно создать новую комнату и дождаться друзей до старта."
+            try:
+                sock.sendall(encode(dict(type="error", message=message)))
+            except OSError:
+                pass
+            sock.close()
+            return
+        sock.settimeout(.15)
+        peer = Peer(sock, free, name)
+        self.peers[free] = peer
+        self.match.players[free].name = name
+        self.match.players[free].bot = False
+        if not self._send(peer, dict(type="welcome", you=free, protocol=PROTOCOL)):
+            return
+        threading.Thread(target=self._read, args=(peer,), daemon=True, name=f"arena-peer-{free}").start()
+
+    def _message(self, peer, message):
+        if not peer.alive:
+            return
+        peer.last_seen = time.monotonic()
+        kind = message.get("type")
+        if kind == "input":
+            self.match.input(peer.index, message)
+            actions = message.get("actions", [])
+            if isinstance(actions, list):
+                for action in actions[:8]:
+                    if isinstance(action, dict):
+                        self.match.action(peer.index, action.get("kind"), action.get("slot"),
+                                          angle=action.get("angle"), expected=action.get("expected"))
+        elif kind == "ready":
+            if peer.index == 0 and message.get("value") is True:
+                self.match.start()
+        elif kind == "ping":
+            stamp = message.get("stamp")
+            if type(stamp) in (int, float) and math.isfinite(stamp):
+                self._send(peer, dict(type="pong", stamp=stamp))
+
+    def _run(self):
+        next_tick = time.monotonic()
+        snapshot_tick = 0
+        try:
+            while not self.stop_event.is_set():
+                for _ in range(128):
+                    try:
+                        kind, item, data = self.inbox.get_nowait()
+                    except queue.Empty:
+                        break
+                    if kind == "join":
+                        self._join(item, data)
+                    elif kind == "message":
+                        self._message(item, data)
+                now = time.monotonic()
+                for index, peer in list(self.peers.items()):
+                    if not peer.alive or now - peer.last_seen > 6:
+                        peer.alive = False
+                        peer.sock.close()
+                        del self.peers[index]
+                        player = self.match.players[index]
+                        player.bot = True
+                        player.name = f"Бот / {BOT_NAMES[index]}"
+                        player.controls = {}
+                        if self.match.phase == "playing":
+                            self.match.announce("Отключившегося игрока заменил бот")
+                for bot in self.bots:
+                    if self.match.players[bot.index].bot:
+                        bot.step(self.match, 1 / 60)
+                self.match.step(1 / 60)
+                snapshot_tick += 1
+                if snapshot_tick % 3 == 0:
+                    for peer in list(self.peers.values()):
+                        state = self.match.snapshot(peer.index)
+                        state["connected"] = len(self.peers)
+                        self._send(peer, state)
+                next_tick += 1 / 60
+                delay = next_tick - time.monotonic()
+                if delay > 0:
+                    self.stop_event.wait(delay)
+                elif delay < -.2:
+                    next_tick = time.monotonic()
+        except Exception as exc:
+            self.error = str(exc)
+            for peer in list(self.peers.values()):
+                self._send(peer, dict(type="error", message="Сервер остановился: " + str(exc)))
+        finally:
+            self.stop_event.set()
+            for peer in list(self.peers.values()):
+                peer.alive = False
+                peer.sock.close()
+            if self.listener:
+                self.listener.close()
+            # Close connections accepted just before shutdown.
+            while not self.inbox.empty():
+                try:
+                    kind, item, _ = self.inbox.get_nowait()
+                    if kind == "join":
+                        item.close()
+                except queue.Empty:
+                    break
+
+    def close(self):
+        self.stop_event.set()
+        if self.listener:
+            self.listener.close()
+        if self.thread and self.thread is not threading.current_thread():
+            self.thread.join(timeout=1)
+        if self.accept_thread and self.accept_thread is not threading.current_thread():
+            self.accept_thread.join(timeout=.4)
+
+
+class Client:
+    """Network I/O stays off the GUI thread; controls are coalesced at 30 Hz."""
+
+    def __init__(self, host, port=PORT, name="Игрок"):
+        self.host, self.port = host, port
+        self.sock = socket.create_connection((host, port), timeout=3)
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.sock.sendall(encode(dict(type="hello", protocol=PROTOCOL, version=VERSION, name=name)))
+            response = receive_one(self.sock)
+            if response.get("type") != "welcome":
+                raise RoomJoinError(response.get("message", "Не удалось войти в комнату"))
+        except Exception:
+            self.sock.close()
+            raise
+        self.you = response["you"]
+        self.sock.settimeout(.01)
+        self.stop_event = threading.Event()
+        self.lock = threading.Lock()
+        self.controls = dict(dx=0, dy=0, angle=0, fire=False)
+        self.actions = queue.Queue(maxsize=64)
+        self.messages = queue.Queue(maxsize=16)
+        self.state = None
+        self.error = ""
+        self.ping = 0
+        self.thread = threading.Thread(target=self._run, daemon=True, name="arena-client")
+        self.thread.start()
+
+    def input(self, dx=0, dy=0, angle=0, fire=False):
+        with self.lock:
+            self.controls = dict(dx=dx, dy=dy, angle=angle, fire=fire)
+
+    def action(self, kind, slot=0, angle=None, expected=None):
+        try:
+            action = dict(kind=kind, slot=slot)
+            if angle is not None:
+                action["angle"] = angle
+            if expected is not None:
+                action["expected"] = expected
+            self.actions.put_nowait(action)
+        except queue.Full:
+            pass
+
+    def ready(self, value=True):
+        try:
+            self.messages.put_nowait(dict(type="ready", value=value))
+        except queue.Full:
+            pass
+
+    def snapshot(self):
+        with self.lock:
+            return self.state
+
+    def _run(self):
+        frames = Frames()
+        next_send = next_ping = 0
+        last_seen = time.monotonic()
+        try:
+            while not self.stop_event.is_set():
+                now = time.monotonic()
+                if now >= next_send:
+                    with self.lock:
+                        packet = dict(type="input", **self.controls)
+                    actions = []
+                    for _ in range(8):
+                        try:
+                            actions.append(self.actions.get_nowait())
+                        except queue.Empty:
+                            break
+                    packet["actions"] = actions
+                    self.sock.sendall(encode(packet))
+                    while not self.messages.empty():
+                        self.sock.sendall(encode(self.messages.get_nowait()))
+                    next_send = now + 1 / 30
+                if now >= next_ping:
+                    self.sock.sendall(encode(dict(type="ping", stamp=now)))
+                    next_ping = now + 1
+                try:
+                    chunk = self.sock.recv(16384)
+                except socket.timeout:
+                    chunk = None
+                if chunk == b"":
+                    raise ConnectionError("Соединение с хостом закрыто")
+                if chunk:
+                    last_seen = now
+                    for message in frames.feed(chunk):
+                        if message.get("type") == "state":
+                            with self.lock:
+                                self.state = message
+                        elif message.get("type") == "pong":
+                            self.ping = max(0, int((time.monotonic() - message["stamp"]) * 1000))
+                        elif message.get("type") == "error":
+                            raise ConnectionError(message.get("message", "Ошибка сервера"))
+                if now - last_seen > 6:
+                    raise ConnectionError("Хост не отвечает. Проверьте Wi-Fi и брандмауэр.")
+        except (OSError, ValueError, ConnectionError) as exc:
+            if not self.stop_event.is_set():
+                self.error = str(exc) or "Соединение потеряно"
+        finally:
+            self.stop_event.set()
+            self.sock.close()
+
+    def close(self):
+        self.stop_event.set()
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.thread.join(timeout=.5)
+        self.sock.close()
+
+
+def check_connection(host, port=PORT):
+    """A separate command-line probe, compatible with an occupied game room."""
+    with socket.create_connection((host, port), timeout=3):
+        return True

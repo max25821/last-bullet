@@ -1,0 +1,142 @@
+import socket
+import struct
+import time
+import threading
+import unittest
+
+from arena.network import Client, Frames, GameServer, PROTOCOL, check_connection, encode, receive_one
+from arena.engine import PLAYER_COUNT
+
+
+def until(predicate, timeout=4):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(.02)
+    raise AssertionError("Timed out waiting for network state")
+
+
+class FramingTests(unittest.TestCase):
+    def test_fragmented_and_combined_packets(self):
+        messages = [dict(type="hello", name="Макс"), dict(type="input", dx=1)]
+        packet = b"".join(map(encode, messages))
+        for chunk_size in (1, 3, 7, len(packet)):
+            frames, result = Frames(), []
+            for i in range(0, len(packet), chunk_size):
+                result.extend(frames.feed(packet[i:i + chunk_size]))
+            self.assertEqual(result, messages)
+
+    def test_oversize_and_invalid_json_are_rejected(self):
+        with self.assertRaises(ValueError):
+            Frames().feed(struct.pack("!I", 999999))
+        with self.assertRaises(ValueError):
+            Frames().feed(struct.pack("!I", 1) + b"{")
+
+
+class NetworkTests(unittest.TestCase):
+    def setUp(self):
+        self.server = GameServer(host="127.0.0.1", port=0, seed=42).start()
+        self.clients = []
+
+    def tearDown(self):
+        for client in self.clients:
+            client.close()
+        self.server.close()
+        self.assertFalse(self.server.thread.is_alive())
+        self.assertFalse(self.server.error)
+
+    def connect(self, name):
+        client = Client("127.0.0.1", self.server.port, name)
+        self.clients.append(client)
+        until(client.snapshot)
+        return client
+
+    def test_nine_clients_and_tenth_is_rejected(self):
+        for i in range(PLAYER_COUNT):
+            self.assertEqual(self.connect(f"Игрок {i}").you, i)
+        until(lambda: self.clients[0].snapshot()["connected"] == PLAYER_COUNT)
+        self.assertTrue(all(not p["bot"] for p in self.clients[0].snapshot()["players"]))
+        with self.assertRaises(ConnectionError):
+            Client("127.0.0.1", self.server.port, "Лишний")
+        for i, client in enumerate(self.clients):
+            for player in client.snapshot()["players"]:
+                self.assertEqual("hand" in player, player["index"] == i)
+
+    def test_host_starts_match_and_disconnected_guest_becomes_bot(self):
+        host, guest = self.connect("Макс"), self.connect("Друг")
+        guest.ready()
+        time.sleep(.1)
+        self.assertEqual(host.snapshot()["phase"], "waiting")
+        host.ready()
+        until(lambda: host.snapshot()["phase"] == "playing", timeout=5)
+        before = host.snapshot()["players"][0]["x"]
+        host.input(dx=1)
+        until(lambda: host.snapshot()["players"][0]["x"] > before + 10)
+        guest.close()
+        state = until(lambda: host.snapshot() if host.snapshot()["players"][1]["bot"] else None)
+        self.assertEqual(state["phase"], "playing")
+        self.assertEqual(len(state["players"]), PLAYER_COUNT)
+        self.assertEqual(state["connected"], 1)
+
+    def test_protocol_mismatch_and_connection_probe(self):
+        self.assertTrue(check_connection("127.0.0.1", self.server.port))
+        with socket.create_connection(("127.0.0.1", self.server.port), timeout=2) as sock:
+            sock.sendall(encode(dict(type="hello", protocol=PROTOCOL + 1)))
+            self.assertEqual(receive_one(sock)["type"], "error")
+        self.assertEqual(self.connect("Хост").you, 0)
+
+    def test_handshake_preserves_large_coalesced_first_state(self):
+        # A hotspot can deliver the small welcome and part of the first state
+        # together. Consuming 4096 bytes for the welcome used to lose that state
+        # prefix, leaving the client's stream parser in the middle of JSON.
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        stop = threading.Event()
+        errors = []
+        def serve():
+            try:
+                with listener:
+                    sock, _ = listener.accept()
+                    with sock:
+                        sock.settimeout(2)
+                        receive_one(sock)
+                        sock.sendall(encode(dict(type='welcome', you=0, protocol=PROTOCOL))
+                                     + encode(dict(type='state', phase='waiting', payload='x'*20000)))
+                        # Drain client inputs until teardown to avoid TCP resets.
+                        while not stop.is_set():
+                            try:
+                                if not sock.recv(4096):
+                                    break
+                            except socket.timeout:
+                                pass
+            except OSError as exc:
+                if not stop.is_set():
+                    errors.append(exc)
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        client = None
+        try:
+            client = Client('127.0.0.1', listener.getsockname()[1], 'Тест')
+            state = until(lambda: client.snapshot() or (dict(error=client.error) if client.error else None))
+            self.assertNotIn('error', state, state)
+            self.assertEqual(len(state['payload']), 20000)
+        finally:
+            stop.set()
+            if client:
+                client.close()
+            worker.join(timeout=2)
+            listener.close()
+        self.assertFalse(errors)
+
+    def test_host_closing_reports_disconnect_to_guest(self):
+        guest = self.connect("Игрок")
+        self.server.close()
+        until(lambda: guest.error)
+        self.assertIn("закрыто", guest.error)
+
+
+if __name__ == "__main__":
+    unittest.main()
