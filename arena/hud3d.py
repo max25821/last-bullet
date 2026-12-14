@@ -9,7 +9,8 @@ import time
 os.environ['SDL_VIDEODRIVER']='dummy'
 import pygame as pg
 
-from .cards import CARDS,RANGED,describe
+from .cards import CARDS,MAX_HAND,RANGED,describe
+from .expansion import CHEST_CAPACITY
 from .ui import App, BG, HEIGHT, LIME, LINE, MUTED, RED, VIEW, WHITE, WIDTH,PLAYER_COLORS
 from .engine import WORLD_W,WORLD_H
 
@@ -19,6 +20,8 @@ class HUD(App):
         super().__init__((WIDTH,HEIGHT))
         self.canvas=pg.Surface((WIDTH,HEIGHT),pg.SRCALPHA)
         self.controller=controller
+        self.transfer_buttons = []
+        self.last_card_click = None
         self.notices=deque(maxlen=3);self.notice_seen=set();self.last_notice="";self.drag=None;self.inventory_cards=[];self.open_chest=None
 
     def logical_mouse(self,pos):
@@ -386,10 +389,22 @@ class HUD(App):
         self.box_area=pg.Rect(258,252,406,325);self.hand_area=pg.Rect(728,252,424,325);self.trash=pg.Rect(728,610,424,70)
         self.panel(self.inventory_panel,(13,24,36,243),(97,126,136),14)
         self.text('ИНВЕНТАРЬ · TAB / ESC — ЗАКРЫТЬ',710,181,21,LIME,True,'center')
-        self.text('Перетаскивай карты между ящиком и рукой. В красную область — выбросить.',710,218,12,WHITE,align='center')
+        self.text('Двойной щелчок — переложить карту. Можно перетащить её мышью. В красную область — выбросить.',710,214,12,WHITE,align='center')
         chest=next((c for c in self.state.get('chests',[]) if c['id']==self.open_chest and 'cards' in c),None)
         self.text('ЯЩИК' if chest else 'ЯЩИК НЕ ОТКРЫТ · ПОДОЙДИ И НАЖМИ E',266,240,11,LIME,True)
         self.text(f'ТВОЯ РУКА  {len(you["hand"])}/8',736,240,12,LIME,True)
+        self.transfer_buttons = []
+        if chest:
+            for x, label, action, enabled in (
+                (514, 'ВЗЯТЬ ВСЁ', 'take_all', chest['cards'] and len(you['hand']) < MAX_HAND),
+                (995, 'СЛОЖИТЬ ВСЁ', 'store_all', you['hand'] and len(chest['cards']) < CHEST_CAPACITY),
+            ):
+                rect = pg.Rect(x, 232, 150, 28)
+                color = LIME if enabled else MUTED
+                self.panel(rect, (33, 48, 57), color, 5)
+                self.text(label, rect.centerx, rect.y + 6, 12, color, True, 'center')
+                if enabled:
+                    self.transfer_buttons.append((rect, action, chest['id']))
         for source,cards,x in [('chest',chest['cards'] if chest else [],266),('hand',you['hand'],736)]:
             for i,instance in enumerate(cards):
                 rect=pg.Rect(x+(i%4)*99,264+(i//4)*101,91,93)
@@ -405,9 +420,21 @@ class HUD(App):
             self.panel((self.mouse[0]-40,self.mouse[1]-25,80,50),(46,65,75,230),LIME,7)
             self.text('КАРТА',self.mouse[0],self.mouse[1]-6,11,WHITE,True,'center')
 
+    def reset_inventory_input(self):
+        self.drag = self.last_card_click = None
+        self.transfer_buttons = []
+        self.inventory_cards = []
+
     def inventory_down(self,point):
         if not self.controller.inventory or self.paused:return False
+        for rect, action, chest_id in self.transfer_buttons:
+            if rect.collidepoint(point) and chest_id == self.open_chest:
+                self.client.action(action, container=chest_id)
+                self.last_card_click = self.drag = None
+                return True
         found=next(((source,slot,identity) for rect,source,slot,identity in self.inventory_cards if rect.collidepoint(point)),None)
+        if found is None:
+            self.last_card_click = None
         self.drag=found
         return True
 
@@ -417,6 +444,21 @@ class HUD(App):
         if not self.controller.inventory or not self.state or not self.client:return
         you=self.state['players'][self.state['you']]
         if not you['alive'] or you['duel'] is not None:return
+        previous = self.last_card_click
+        self.last_card_click = None
+        clicked = any(rect.collidepoint(point) and card_id == identity and side == source
+                      for rect, side, _, card_id in self.inventory_cards)
+        if clicked and self.open_chest is not None:
+            key = (self.open_chest, source, identity)
+            now = time.monotonic()
+            if previous and previous[0] == key and now - previous[1] <= 0.4:
+                if source == 'chest':
+                    self.client.action('take', self.open_chest, expected=identity)
+                else:
+                    self.client.action('store', slot, expected=identity, container=self.open_chest)
+            else:
+                self.last_card_click = (key, now)
+            return
         if source=='chest' and self.hand_area.collidepoint(point):self.client.action('take',self.open_chest,expected=identity)
         elif source=='hand':
             if self.box_area.collidepoint(point) and self.open_chest is not None:self.client.action('store',slot,expected=identity,container=self.open_chest)

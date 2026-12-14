@@ -120,4 +120,17 @@ class ChestRules(RulesFixture,unittest.TestCase):
         self.assertIn('cards',self.m.snapshot(0)['chests'][0]);self.a.x=5000
         self.assertNotIn('cards',self.m.snapshot(0)['chests'][0])
 
+    def test_bulk_transfers_preserve_order_and_stop_at_capacity(self):
+        cards = [self.m.new_card('attack') for _ in range(14)]
+        self.a.deck.hand = cards[:6]
+        self.box['cards'] = cards[6:]
+        self.assertTrue(self.m.action(0, 'take_all', container=999))
+        self.assertFalse(self.m.action(0, 'take_all', container=999))
+        self.assertEqual(self.a.deck.hand, cards[:8])
+        self.assertEqual(self.box['cards'], cards[8:])
+        self.assertTrue(self.m.action(0, 'store_all', container=999))
+        self.assertFalse(self.m.action(0, 'store_all', container=999))
+        self.assertEqual(self.box['cards'], cards[8:] + cards[:6])
+        self.assertEqual(self.a.deck.hand, cards[6:8])
+
 if __name__=='__main__':unittest.main()
