@@ -1,7 +1,40 @@
 import math
+from random import Random
 import unittest
-from arena.freeworld import FreeWorld,LocalWorldClient,pedestrian_graph
+from arena.blackjack import Blackjack, score
+from arena.freeworld import DEALER,START,FreeWorld,LocalWorldClient,pedestrian_graph
 from arena.animals import ANIMAL_MODELS
+
+
+class BlackjackRules(unittest.TestCase):
+    def test_soft_aces_house_draws_and_push(self):
+        self.assertEqual(score(['A','A','9']),21)
+        self.assertEqual(score(['A','K','9']),20)
+        game=Blackjack(Random(42),10)
+        game.hand,game.dealer,game.deck=['10','8'],['J','6'],['2']
+        game.result=None
+        self.assertEqual(game.snapshot()['dealer'],['J',None])
+        self.assertFalse(game.play('blackjack_stand',9))
+        self.assertTrue(game.play('blackjack_stand',10))
+        self.assertEqual(game.result,'push')
+        self.assertEqual(game.snapshot()['dealer_score'],18)
+
+    def test_city_uses_a_new_turn_after_draw_and_cannot_shoot_from_table(self):
+        city=FreeWorld(1)
+        self.assertFalse(city.line_clear(*START,*DEALER))
+        self.assertFalse(city.snapshot()['dealer']['near'])
+        self.assertFalse(city.action(0,'blackjack_hit',expected=1))
+        city.players[0].x,city.players[0].y=DEALER
+        self.assertTrue(city.action(0,'interact'))
+        game=city.blackjack[0]
+        game.hand,game.dealer,game.deck,game.result=['10','3'],['J','7'],['2'],None
+        turn=game.turn
+        self.assertTrue(city.action(0,'blackjack_hit',expected=turn))
+        self.assertFalse(city.action(0,'blackjack_hit',expected=turn))
+        self.assertEqual(score(game.hand),15)
+        city.armed.add(0)
+        self.assertFalse(city.action(0,'city_shoot',angle=0,pitch=0))
+        self.assertTrue(city.action(0,'blackjack_close'))
 
 
 class FreeWorldRules(unittest.TestCase):
@@ -74,6 +107,40 @@ class FreeWorldRules(unittest.TestCase):
             self.assertTrue(all(abs(d-150)<.01 for d in distances))
         self.assertIn(len(group.route)-1,visited)
         self.assertGreater(max_travel,100)
+
+    def test_city_projectile_stops_at_building(self):
+        city=FreeWorld(1,online=True)
+        city.join(0,'Хост');city.join(1,'Гость')
+        building=city.buildings[0]
+        shooter,guest=city.players[:2]
+        shooter.x=building['x']-90
+        guest.x=building['x']+building['w']+90
+        shooter.y=guest.y=building['y']+100
+        city.armed.add(shooter.index)
+        self.assertTrue(city.action(shooter.index,'city_shoot',angle=0,pitch=0))
+        for _ in range(10):city.step(.05)
+        self.assertEqual(guest.health,100)
+        self.assertFalse(city.projectiles)
+
+    def test_two_drivers_use_different_cars_and_disconnect_releases_seat(self):
+        city=FreeWorld(1,online=True)
+        city.join(0,'Хост');city.join(1,'Гость')
+        first,second=city.vehicles.cars[:2]
+        host,guest=city.players[:2]
+        host.x,host.y=guest.x,guest.y=first.x-300,first.y
+        self.assertTrue(city.action(0,'interact'))
+        self.assertFalse(city.action(1,'interact'))
+        guest.x,guest.y=second.x-300,second.y
+        self.assertTrue(city.action(1,'interact'))
+        self.assertEqual(city.snapshot(0)['driving'],0)
+        self.assertEqual(city.snapshot(1)['driving'],1)
+        city.input(1,{'throttle':1})
+        city.step(.05)
+        self.assertGreater(second.speed,0)
+        self.assertEqual(first.speed,0)
+        city.leave(1)
+        self.assertFalse(city.snapshot(0)['vehicles'][1]['occupied'])
+        self.assertEqual(second.speed,0)
 
 
 if __name__=='__main__':unittest.main()

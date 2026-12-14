@@ -54,6 +54,31 @@ class City3DTests(unittest.TestCase):
         self.assertEqual(self.app.hud.page,'menu')
         self.assertTrue(self.app.city.root.isHidden())
 
+    def test_pistol_follows_right_hand_and_holding_fire_continues_until_release(self):
+        app=self.app
+        world=app.hud.client.world
+        world.armed.add(0)
+        self.pump()
+        person=app.city.people['player',0]
+        pistol=person['pistol']
+        hand=pistol.rig.hand if pistol.rig else person['hand']
+        self.assertEqual(pistol.node.getParent(),hand)
+        lowered=pistol.node.getPos(person['root']).z
+
+        app.left_click()
+        self.assertTrue(app.fire_held)
+        app.send_controls()
+        for _ in range(10):world.step(.05)
+        self.assertEqual(sum(event['kind']=='shot' for event in world.events),2)
+        app.city.update(world.snapshot(),.02)
+        self.assertFalse(pistol.flash.isHidden())
+        self.assertGreater(pistol.node.getPos(person['root']).z,lowered+.15)
+
+        app.left_up()
+        app.send_controls()
+        for _ in range(12):world.step(.05)
+        self.assertEqual(sum(event['kind']=='shot' for event in world.events),2)
+
     def test_model_importers_materials_size_and_skeletal_animation(self):
         with tempfile.TemporaryDirectory() as t:
             folder=Path(t)

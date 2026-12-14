@@ -39,6 +39,7 @@ class Shooter3D(Game3D):
         self._collider_layout=None
         self.colliders=[]
         self.city=None
+        self.city_client=None
         super().__init__(offscreen=offscreen,size=size)
         self.yaw,self.pitch,self.distance=0,8,3.6
         self.camLens.setNearFar(.06,155)
@@ -77,7 +78,8 @@ class Shooter3D(Game3D):
         h=self.hud;s=h.state
         return bool(h.page=='game' and s and s['phase']=='playing' and
                     s['players'][s['you']]['alive'] and s['players'][s['you']]['duel'] is None
-                    and not h.paused and not self.inventory and not (h.armed_card() and h.armed_card()["kind"]=="airstrike"))
+                    and not h.paused and not self.inventory and not s.get('blackjack')
+                    and not (h.armed_card() and h.armed_card()["kind"]=="airstrike"))
 
     def set_capture(self,active):
         active=bool(active)
@@ -117,6 +119,10 @@ class Shooter3D(Game3D):
         state=self.hud.state
         roaming=self.is_roaming()
         if state and state.get('mode')=='freeworld':
+            if state.get('blackjack') and key in ('1','2','e','escape'):
+                action={'1':'blackjack_hit','2':'blackjack_stand','e':'blackjack_close','escape':'blackjack_close'}[key]
+                self.hud.trigger(action)
+                return
             if key=='tab':return
             if roaming and key=='e':self.hud.client.action('interact');return
             if state.get('driving') is not None and key=='space':return
@@ -148,7 +154,15 @@ class Shooter3D(Game3D):
         point=self.pointer()
         if self.hud.strike_click(point) or self.hud.inventory_down(point):return
         if self.is_roaming():
-            if self.hud.state.get('mode')=='freeworld':return
+            if self.hud.state.get('mode')=='freeworld':
+                state=self.hud.state
+                if state['driving'] is not None:return
+                if state['players'][state['you']]['armed']:
+                    self.fire_held=True
+                    angle,pitch=self.aim_angles()
+                    self.hud.client.action('city_shoot',angle=angle,pitch=pitch)
+                else:self.hud.hint('Выиграй в блэкджек у торговца, чтобы получить оружие.')
+                return
             if self.hud.armed_card():
                 self.hud.shoot_at((WIDTH/2,HEIGHT/2))
             else:self.hud.hint('Выбери карту дальнего боя (1–8) или подойди для дуэли.')
@@ -227,7 +241,7 @@ class Shooter3D(Game3D):
     def follow_camera(self,state,dt):
         you=state['players'][state['you']]
         target=you
-        if not you['alive']:
+        if not you['alive'] and state.get('mode')!='freeworld':
             alive=[p for p in state['players'] if p['alive']]
             target=next((p for p in alive if p['index']==self.hud.spectating),alive[0] if alive else you)
         car=next((c for c in state.get('vehicles',[]) if c['index']==state.get('driving')),None)
@@ -287,8 +301,12 @@ class Shooter3D(Game3D):
             return
         angle,pitch=self.aim_angles()
         sprint=any(key in self.keys for key in ('shift','lshift','rshift'))
-        if not self.hud.armed_card() and (dx or dy):angle=math.atan2(dy,dx)
-        self.hud.client.input(dx,dy,angle,fire=False,
+        state=self.hud.state
+        city_armed=bool(state and state.get('mode')=='freeworld' and state['players'][state['you']]['armed'])
+        fire=city_armed and self.fire_held and active and foreground
+        city_aim=city_armed and (self.ads or fire)
+        if not city_aim and not self.hud.armed_card() and (dx or dy):angle=math.atan2(dy,dx)
+        self.hud.client.input(dx,dy,angle,fire=fire,
                               pitch=pitch,sprint=sprint and active,aim=self.ads and active)
 
     def tick(self,task):
@@ -309,6 +327,7 @@ class Shooter3D(Game3D):
         state=self.hud.state
         if state and self.hud.page=='game' and state['phase']!='waiting':
             is_city=state.get('mode')=='freeworld'
+            if is_city and self.city_client is not self.hud.client:self.open_city_scene()
             if self.city:self.city.root.show() if is_city else self.city.root.hide()
             self.world.root.hide() if is_city else self.world.root.show()
             self.update_colliders(state)
@@ -351,14 +370,19 @@ class Shooter3D(Game3D):
         super().close()
 
     def start_freeworld(self):
-        from .city3d import CityWorld
         from .freeworld import LocalWorldClient
         self.hud.disconnect()
-        if self.city:self.city.close()
-        self.city=CityWorld(self)
         self.hud.client=LocalWorldClient(self.hud.name.strip() or 'Игрок')
         self.hud.state=self.hud.client.snapshot()
         self.hud.page='game'
-        self.keys.clear();self.inventory=False;self.ads=False
+        self.open_city_scene()
+
+    def open_city_scene(self):
+        from .city3d import CityWorld
+        if self.city:self.city.close()
+        self.city=CityWorld(self)
+        self.city_client=self.hud.client
+        self.keys.clear();self.inventory=False;self.ads=self.fire_held=False
+        self.hud.heights.clear()
         self.yaw,self.pitch,self.distance=0,8,3.6
         self.camera_target=None;self._collider_layout=None

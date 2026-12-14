@@ -1,4 +1,4 @@
-"""Local vehicle physics and a repeating bear passenger / respawn sequence."""
+"""City vehicle physics and a repeating bear passenger / respawn sequence."""
 from dataclasses import dataclass
 import math
 import heapq
@@ -41,13 +41,26 @@ class Vehicles:
         self.cars=[Car(0,4660,3700,-math.pi/2,(.85,.16,.12)),
                    Car(1,6950,4180,math.pi/2,(.12,.41,.68)),
                    Car(2,4950,5750,0,(.85,.65,.16))]
-        self.driving=None
+        self.drivers={}
         self.bear_phase='walking';self.bear_car=None
         self.bear_x=self.bear_y=self.bear_angle=0
         self.burn_remaining=0.0
         self.respawn_remaining=0.0;self.walk_remaining=WALK_SECONDS
         self.bear_path=[];self.path_timer=0.0
         self._nav=None;self._nav_walls=None;self.bear_rejoining=False
+
+    @property
+    def driving(self):
+        return self.drivers.get(0)
+
+    @driving.setter
+    def driving(self,car_index):
+        if car_index is None:self.release(0)
+        else:self.drivers[0]=car_index
+
+    def release(self,index):
+        car_index=self.drivers.pop(index,None)
+        if car_index is not None:self.cars[car_index].speed=0
 
     def blocked(self,car,x,y,angle):
         c,s=math.cos(angle),math.sin(angle)
@@ -64,32 +77,34 @@ class Vehicles:
         nearby=[car for car in self.cars if math.hypot(car.x-player.x,car.y-player.y)<ENTER_DISTANCE]
         return min(nearby,key=lambda c:math.hypot(c.x-player.x,c.y-player.y)) if nearby else None
 
-    def interact(self):
-        p=self.world.players[0]
-        if self.driving is not None:
-            car=self.cars[self.driving]
+    def interact(self,index=0):
+        p=self.world.players[index]
+        if index in self.drivers:
+            car=self.cars[self.drivers[index]]
             if abs(car.speed)>180:
                 self.world.notify(p,'Сначала остановись, чтобы выйти из машины.');return False
             for lateral,forward in ((205,0),(-205,0),(0,-350),(0,350)):
                 x,y=car.point(lateral,forward)
                 if not self.world.blocked3d(x,y,0,RADIUS):
-                    self.driving=None;car.speed=0
+                    self.release(index)
                     p.x,p.y,p.z,p.vz=x,y,0,0;p.grounded=True;p.controls={}
                     self.world.notify(p,'Ты вышел из машины. E рядом — снова сесть.');return True
             self.world.notify(p,'Двери заблокированы. Отъедь немного от препятствия.');return False
         car=self.nearest(p)
-        if car is None:return self.world.action(0,'talk')
+        if car is None:return self.world.action(index,'talk')
+        if car.index in self.drivers.values():
+            self.world.notify(p,'За рулём уже есть игрок.');return False
         if not p.grounded or p.z>35:return False
         if not self.world.line_clear(p.x,p.y,car.x,car.y):return False
-        self.driving=car.index;car.stolen=True;car.speed=0
+        self.drivers[index]=car.index;car.stolen=True;car.speed=0
         p.z=p.vz=0;p.grounded=True;p.sprinting=False;p.controls={}
         p.x,p.y=car.point(-62,-35);p.angle=car.angle
         self.world.notify(p,'Машина угнана! W/S — газ и задний ход, A/D — руль, пробел — тормоз. E — выйти.')
         return True
 
     def step(self,dt):
-        if self.driving is not None:
-            car=self.cars[self.driving];p=self.world.players[0];controls=p.controls
+        for index,car_index in self.drivers.items():
+            car=self.cars[car_index];p=self.world.players[index];controls=p.controls
             throttle=controls.get('throttle',0);steer=controls.get('steer',0);brake=controls.get('brake',False)
             car.steering=steer
             if brake:
@@ -109,7 +124,7 @@ class Vehicles:
         self.step_bear(dt)
 
     def nearest_free_car(self,x,y):
-        available=[car for car in self.cars if car.index!=self.driving and math.hypot(car.x-x,car.y-y)<=BEAR_TRIGGER_DISTANCE]
+        available=[car for car in self.cars if car.index not in self.drivers.values() and math.hypot(car.x-x,car.y-y)<=BEAR_TRIGGER_DISTANCE]
         return min(available,key=lambda car:math.hypot(car.x-x,car.y-y)) if available else None
 
     def route_bear(self,start,goal):
@@ -159,7 +174,7 @@ class Vehicles:
             self.bear_rejoining=math.hypot(x-desired['x'],y-desired['y'])>1
             self.respawn_remaining=0;self.bear_phase='walking';self.bear_car=None
             self.walk_remaining=WALK_SECONDS;self.bear_path=[]
-            self.world.notify(self.world.players[0],'Медведь снова гуляет рядом с кошкой и собакой.')
+            self.world.announce('Медведь снова гуляет рядом с кошкой и собакой.')
             return True
         return False
 
@@ -174,7 +189,7 @@ class Vehicles:
             if self.burn_remaining<=1e-6:
                 self.burn_remaining=0;self.bear_phase='respawning';self.respawn_remaining=RESPAWN_SECONDS
                 self.cars[self.bear_car].scorched=True
-                self.world.notify(self.world.players[0],'Огонь погас. Медведь вернётся к друзьям через 20 секунд.')
+                self.world.announce('Огонь погас. Медведь вернётся к друзьям через 20 секунд.')
             return
         if self.bear_phase=='walking':
             if self.bear_rejoining:
@@ -195,9 +210,9 @@ class Vehicles:
             self.bear_phase='chasing';self.bear_car=car.index
             self.bear_x,self.bear_y,self.bear_angle=bear['x'],bear['y'],bear['angle']
             self.bear_path=[];self.path_timer=0
-            self.world.notify(self.world.players[0],'Медведь побежал к ближайшей свободной машине.')
+            self.world.announce('Медведь побежал к ближайшей свободной машине.')
         # If the player took the chosen car, find another unoccupied one.
-        if self.bear_car==self.driving:
+        if self.bear_car in self.drivers.values():
             car=self.nearest_free_car(self.bear_x,self.bear_y)
             if car is None:
                 self.bear_phase='walking';self.bear_car=None;self.walk_remaining=2;return
@@ -207,7 +222,7 @@ class Vehicles:
         distance=math.hypot(tx-self.bear_x,ty-self.bear_y)
         if distance<85:
             self.bear_phase='burning';self.burn_remaining=BURN_SECONDS
-            self.world.notify(self.world.players[0],'Медведь сел в свободную машину. Огонь — 20 секунд!')
+            self.world.announce('Медведь сел в свободную машину. Огонь — 20 секунд!')
             return
         self.path_timer-=dt
         if self.path_timer<=0 or not self.bear_path:
@@ -241,6 +256,6 @@ class Vehicles:
     def snapshot(self):
         return [dict(index=c.index,x=c.x,y=c.y,angle=c.angle,color=c.color,speed=c.speed,
                      steering=c.steering,distance=c.distance,stolen=c.stolen,scorched=c.scorched,
-                     occupied=self.driving==c.index or (self.bear_phase=='burning' and self.bear_car==c.index),
+                     occupied=c.index in self.drivers.values() or (self.bear_phase=='burning' and self.bear_car==c.index),
                      burn_remaining=self.burn_remaining if self.bear_phase=='burning' and self.bear_car==c.index else 0)
                 for c in self.cars]

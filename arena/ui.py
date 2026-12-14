@@ -12,8 +12,9 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame as pg
 
 from .cards import CARDS, MAX_HAND, RANGED
+from .discovery import discover_cities
 from .engine import FLEE_COST, PLAYER_COUNT, WORLD_H, WORLD_W, ZONE_DELAY, clamp
-from .network import Client, GameServer, PORT, RoomJoinError, local_addresses
+from .network import Client, GameServer, PORT, PROTOCOL, RoomJoinError, local_addresses
 from . import VERSION
 
 WIDTH, HEIGHT = 1440, 900
@@ -77,6 +78,8 @@ class App:
         self.select_all = False
         self.error = ""
         self.server = self.client = None
+        self.city_rooms=[]
+        self.city_room_page=0
         self.state = None
         self.results = queue.Queue()
         self.connection_token = 0
@@ -247,15 +250,17 @@ class App:
         self.text(f'БОТОВ В НОВОЙ ИГРЕ: {self.bot_count}',956,459,11,MUTED,True)
         self.button((1226,452,55,25),'−','menu_bots_minus',enabled=self.bot_count>0,size=17)
         self.button((1297,452,55,25),'+','menu_bots_plus',enabled=self.bot_count<8,size=17)
-        self.button((954,490,398,49),'GTA 6 ЗДОРОВОГО ЧЕЛОВЕКА','freeworld',size=14)
+        self.button((954,490,194,49),'ГТА 6 · СОЛО','freeworld',size=14)
+        self.button((1158,490,194,49),'ГТА 6 · СОЗДАТЬ ОНЛАЙН','city_host',size=12)
         pg.draw.line(self.canvas, LINE, (954, 550), (1352, 550))
         self.text("ПОДКЛЮЧИТЬСЯ К ДРУГУ",956,568,12,MUTED,True)
         self.field("address",(954,590,398,48),"IP хоста, например 172.20.10.2")
-        self.button((954,651,398,49),"ПОДКЛЮЧИТЬСЯ  →","join")
+        self.button((954,651,194,49),'НАЙТИ ГОРОД','city_find',True,size=14)
+        self.button((1158,651,194,49),'ПО АДРЕСУ  →','join',size=14)
         if self.error:
             self.wrap(self.error,956,718,394,13,RED,20)
         else:
-            self.wrap('LAN — общий Wi-Fi или точка доступа телефона.\nСвободный мир — прогулка с мирными NPC.',956,724,394,13,MUTED,22)
+            self.wrap('Поиск города работает в общей локальной сети.\nДля арены или удалённой комнаты введи адрес.',956,724,394,13,MUTED,22)
         self.text("WASD / СТРЕЛКИ — ДВИЖЕНИЕ     1–8 — КАРТЫ     F11 — ПОЛНЫЙ ЭКРАН", 66, 860, 12, MUTED)
 
     def connect(self, mode):
@@ -265,6 +270,9 @@ class App:
         host, port = "127.0.0.1", PORT
         if mode == "join":
             raw = self.address.strip()
+            if not raw:
+                self.find_city()
+                return
             try:
                 if ":" in raw:
                     host, port_text = raw.rsplit(":", 1)
@@ -288,12 +296,12 @@ class App:
             try:
                 if mode != "join":
                     server = GameServer(host="127.0.0.1" if mode == "practice" else "0.0.0.0",
-                                        port=0 if mode == "practice" else PORT,bot_count=bots).start()
+                                        port=0 if mode == "practice" else PORT,bot_count=bots,city=mode=='city_host').start()
                     port_actual = server.port
                 else:
                     port_actual = port
                 client = Client(host, port_actual, name)
-                addresses = local_addresses() if mode == "host" else []
+                addresses = local_addresses() if mode in ('host','city_host') else []
                 self.results.put((token, server, client, addresses, "", mode))
             except (OSError, ValueError, ConnectionError) as exc:
                 if client:
@@ -306,11 +314,42 @@ class App:
                     # version/full-room/started-match explanation before it.
                     text = str(exc)
                 elif isinstance(exc, (TimeoutError, ConnectionRefusedError, OSError)):
-                    text = "Нет соединения. Проверь IP, общий Wi-Fi, запуск комнаты и разрешение брандмауэра."
+                    text = "Нет соединения. Проверь адрес и порт, доступ к сети хоста и разрешение брандмауэра."
                     if getattr(exc, "errno", None) in (48, 98, 10048):
                         text = "Порт комнаты занят. Закрой другую запущенную комнату."
                 self.results.put((token, None, None, [], text, mode))
         threading.Thread(target=work, daemon=True).start()
+
+    def find_city(self):
+        if self.page in ('connecting','discovering'):
+            return
+        self.page,self.focus='discovering',None
+        self.error=''
+        self.connection_token+=1
+        token=self.connection_token
+
+        def work():
+            try:
+                rooms=discover_cities(PROTOCOL)
+                error='' if rooms else 'Город не найден. Проверьте, что хост запустил онлайн и вы в одной сети.'
+            except OSError:
+                rooms=[]
+                error='Не удалось выполнить поиск. Попробуй подключиться по адресу хоста.'
+            self.results.put((token,None,None,rooms,error,'city_find'))
+
+        threading.Thread(target=work,daemon=True,name='city-search').start()
+
+    def city_room_list(self):
+        self.backdrop()
+        self.panel((376,144,688,620))
+        self.text('НАЙДЕННЫЕ ГОРОДА',720,185,26,WHITE,True,'center')
+        self.text('Выбери комнату',720,230,15,MUTED,align='center')
+        start=self.city_room_page*6
+        for index,room in enumerate(self.city_rooms[start:start+6],start):
+            self.button((430,271+(index-start)*60,580,49),f'{room.name}   ·   {room.address}',f'city_pick_{index}',size=16)
+        self.button((430,646,120,49),'НАЗАД','city_prev',enabled=start>0,size=14)
+        self.button((560,646,320,49),'В ГЛАВНОЕ МЕНЮ','menu',size=14)
+        self.button((890,646,120,49),'ДАЛЬШЕ','city_next',enabled=start+6<len(self.city_rooms),size=14)
 
     def disconnect(self):
         self.connection_token += 1
@@ -325,6 +364,7 @@ class App:
         self.selected, self.spectating = 0, None
         self.aiming = None
         self.page, self.paused, self.focus = "menu", False, None
+        self.city_rooms=[]
 
     def receive(self, dt):
         while not self.results.empty():
@@ -337,6 +377,15 @@ class App:
                 continue
             if error:
                 self.page, self.error = "menu", error
+            elif mode=='city_find':
+                if len(addresses)==1:
+                    self.page='menu'
+                    self.address=addresses[0].address
+                    self.connect('join')
+                else:
+                    self.city_rooms=addresses
+                    self.city_room_page=0
+                    self.page='city_rooms'
             else:
                 self.server, self.client, self.addresses = server, client, addresses
                 self.page = "game"
@@ -696,8 +745,15 @@ class App:
             self.button((478, 570, 484, 49), "В ГЛАВНОЕ МЕНЮ", "menu")
 
     def trigger(self, action):
-        if action in ("host", "join", "practice"):
+        if action in ("host", "join", "practice", "city_host"):
             self.connect(action)
+        elif action=='city_find':
+            self.find_city()
+        elif action.startswith('city_pick_'):
+            self.address=self.city_rooms[int(action.removeprefix('city_pick_'))].address
+            self.connect('join')
+        elif action in ('city_prev','city_next'):
+            self.city_room_page+=1 if action=='city_next' else -1
         elif action == "menu":
             self.disconnect()
         elif action == "ready" and self.client:
@@ -803,7 +859,7 @@ class App:
                     self.fullscreen = not self.fullscreen
                     self.window = pg.display.set_mode((0, 0) if self.fullscreen else (1280, 800), pg.FULLSCREEN if self.fullscreen else pg.RESIZABLE)
                 elif event.key == pg.K_ESCAPE:
-                    if self.page == "connecting":
+                    if self.page in ('connecting','discovering','city_rooms'):
                         self.disconnect()
                     elif self.page == "game":
                         if self.state and self.state["phase"] == "waiting":
@@ -866,11 +922,16 @@ class App:
 
     def draw(self):
         self.buttons, self.fields = [], {}
-        if self.page in ("menu", "connecting"):
+        if self.page in ('menu','connecting','discovering'):
             self.menu()
             if self.page == "connecting":
                 self.buttons = []
                 self.modal("ПОДКЛЮЧЕНИЕ", "СОЕДИНЯЕМ НОУТБУКИ", "Подожди несколько секунд. ESC — отмена.")
+            elif self.page=='discovering':
+                self.buttons=[]
+                self.modal('СЕТЕВОЙ ГОРОД','ПОИСК КОМНАТ','Ищем город в локальной сети. ESC — отмена.')
+        elif self.page=='city_rooms':
+            self.city_room_list()
         elif self.state:
             if self.state["phase"] == "waiting":
                 self.lobby()

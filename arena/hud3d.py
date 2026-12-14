@@ -30,6 +30,9 @@ class HUD(App):
 
     def trigger(self,action):
         if action=='freeworld':self.controller.start_freeworld()
+        elif action in ('blackjack_hit','blackjack_stand','blackjack_close'):
+            game=self.state.get('blackjack') if self.state else None
+            if self.client and game:self.client.action(action,expected=game['turn'])
         else:super().trigger(action)
 
     def present(self):
@@ -254,9 +257,14 @@ class HUD(App):
     def freeworld_game(self):
         self.canvas.fill((0,0,0,0))
         state=self.state;you=state['players'][state['you']]
-        self.panel((26,23,320,66),(13,24,36,185),None,10)
+        online=state['online']
+        self.panel((26,23,320,91 if online else 66),(13,24,36,185),None,10)
         self.text('GTA 6 ЗДОРОВОГО ЧЕЛОВЕКА',42,36,14,LIME,True)
-        self.text(f'{getattr(self,"fps",60):.0f} FPS  ·  ОДИНОЧНАЯ ПРОГУЛКА',42,65,11,WHITE)
+        mode=f'ОНЛАЙН · {state["connected"]}/9 · {self.client.ping} мс' if online else 'ОДИНОЧНАЯ ПРОГУЛКА'
+        self.text(f'{getattr(self,"fps",60):.0f} FPS  ·  {mode}',42,65,11,WHITE)
+        if online:
+            host=(self.addresses or ['127.0.0.1'])[0] if self.server else self.client.host
+            self.text(f'Адрес комнаты  {host}:{self.client.port}',42,86,12,LIME,True)
         self.panel((595,23,250,42),(13,24,36,165),None,9)
         self.text('ПРИМОРСКИЙ РАЙОН',720,36,14,WHITE,True,'center')
         mini=pg.Rect(1194,24,220,166)
@@ -270,23 +278,36 @@ class HUD(App):
             pg.draw.rect(self.canvas,(174,154,127),(ox+b['x']*scale,oy+b['y']*scale,b['w']*scale,b['h']*scale))
         for npc in state['npcs']:
             pg.draw.circle(self.canvas,(187,204,203),(round(ox+npc['x']*scale),round(oy+npc['y']*scale)),2)
+        dealer=state['dealer']
+        if dealer['near']:
+            pg.draw.circle(self.canvas,(255,195,99),(round(ox+dealer['x']*scale),round(oy+dealer['y']*scale)),4)
         for animal in state.get('animals',[]):
             color={'dog':(242,193,107),'cat':(228,225,229),'bear':(193,139,94)}[animal['kind']]
             pg.draw.circle(self.canvas,color,(round(ox+animal['x']*scale),round(oy+animal['y']*scale)),3)
         for car in state.get('vehicles',[]):
             color=LIME if state.get('driving')==car['index'] else (126,196,245)
             pg.draw.rect(self.canvas,color,(ox+car['x']*scale-3,oy+car['y']*scale-3,6,6),border_radius=1)
+        for player in state['players']:
+            if player['alive'] and player['index']!=state['you']:
+                pos=(round(ox+player['x']*scale),round(oy+player['y']*scale))
+                pg.draw.circle(self.canvas,PLAYER_COLORS[player['index']],pos,4)
         pg.draw.circle(self.canvas,LIME,(round(ox+you['x']*scale),round(oy+you['y']*scale)),4)
-        self.panel((26,754,310,82),(13,24,36,185),None,10)
+        self.panel((26,728,310,108),(13,24,36,185),None,10)
         driving=next((c for c in state.get('vehicles',[]) if c['index']==state.get('driving')),None)
-        self.text(f'{abs(driving["speed"])*.036:.0f} КМ/Ч · ROADSTER' if driving else 'СВОБОДНАЯ ПРОГУЛКА',42,769,15,WHITE,True)
+        mode=f'{abs(driving["speed"])*.036:.0f} КМ/Ч · ROADSTER' if driving else ('ОРУЖИЕ ПОЛУЧЕНО' if you['armed'] else 'БЕЗ ОРУЖИЯ')
+        self.text(mode,42,743,15,WHITE,True)
+        self.text('ЗДОРОВЬЕ',42,773,10,MUTED,True)
+        pg.draw.rect(self.canvas,(52,69,70),(174,775,144,9),border_radius=3)
+        pg.draw.rect(self.canvas,RED,(174,775,144*you['health']/100,9),border_radius=3)
         self.text('ВЫНОСЛИВОСТЬ',42,800,10,MUTED,True)
         pg.draw.rect(self.canvas,(52,69,70),(174,802,144,9),border_radius=3)
         pg.draw.rect(self.canvas,LIME,(174,802,144*you['stamina']/100,9),border_radius=3)
         nearby=[n for n in state['npcs'] if math.hypot(n['x']-you['x'],n['y']-you['y'])<220]
         cars=[c for c in state.get('vehicles',[]) if math.hypot(c['x']-you['x'],c['y']-you['y'])<390]
         hints=[]
-        if driving or cars:
+        if dealer['near']:
+            hints.append('E — сыграть в блэкджек с торговцем')
+        elif driving or cars:
             hints.append(('E — выйти' if abs(driving['speed'])<180 else 'Пробел — тормоз, E — выход') if driving else 'E — угнать машину')
         elif nearby:
             npc=min(nearby,key=lambda n:math.hypot(n['x']-you['x'],n['y']-you['y']))
@@ -296,12 +317,45 @@ class HUD(App):
         elif state.get('bear_phase')=='respawning':hints.append(f'Медведь вернётся через {math.ceil(state["bear_respawn_remaining"])} с')
         self.notifications(state,hints)
         controls='W/S — ГАЗ / НАЗАД    A/D — РУЛЬ    SPACE — ТОРМОЗ    E — ВЫЙТИ    ALT + МЫШЬ — ОБЗОР' if driving else 'WASD — ИДТИ    SHIFT — БЕГ    SPACE — ПРЫЖОК    E — МАШИНА / РАЗГОВОР    ESC — МЕНЮ'
-        self.text(controls,26,879,11,WHITE)
+        self.panel((16,868,self.font(11).size(controls)[0]+22,26),(13,24,36,185),None,6)
+        self.text(controls,26,875,11,WHITE)
+        if state['blackjack']:
+            self.blackjack_view(state['blackjack'])
+        elif not you['alive']:
+            self.text(f'ВОЗРОЖДЕНИЕ ЧЕРЕЗ {math.ceil(state["respawn"])} С',720,416,24,WHITE,True,'center')
+        elif you['armed'] and not driving and not self.paused:
+            color=RED if self.target_enemy is not None else WHITE
+            for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+                pg.draw.line(self.canvas,color,(720+5*dx,450+5*dy),(720+13*dx,450+13*dy),2)
+            self.panel((1081,868,349,26),(13,24,36,185),None,6)
+            self.text('ЛКМ — ВЫСТРЕЛ / УДЕРЖИВАТЬ    ПКМ — ПРИЦЕЛ',1420,875,11,WHITE,align='right')
         if self.paused:
             self.buttons=[]
             self.modal('МЕНЮ ПРОГУЛКИ','ПРИМОРСКИЙ РАЙОН','Esc — вернуться к прогулке.')
             self.button((478,501,484,54),'ПРОДОЛЖИТЬ','pause',True)
             self.button((478,570,484,49),'В ГЛАВНОЕ МЕНЮ','menu')
+
+    def blackjack_view(self,game):
+        self.panel((390,155,660,565),(17,31,34,248),(119,154,119),18)
+        self.text('БЛЭКДЖЕК',720,185,29,LIME,True,'center')
+        self.text('Выиграй раздачу, чтобы получить оружие',720,227,15,WHITE,align='center')
+        for y,label,cards,score in ((278,'ТОРГОВЕЦ',game['dealer'],game['dealer_score']),
+                                    (402,'ТВОИ КАРТЫ',game['hand'],game['score'])):
+            title=label if score is None else f'{label} · {score}'
+            self.text(title,720,y,13,MUTED,True,'center')
+            left=720-(len(cards)*46-6)/2
+            for index,rank in enumerate(cards):
+                x=left+index*46
+                self.panel((x,y+27,40,58),WHITE if rank else (55,95,85),None,6)
+                self.text(rank or '?',x+20,y+44,18,(23,46,43) if rank else WHITE,True,'center')
+        result=game['result']
+        if result:
+            message={'win':'ПОБЕДА · ОРУЖИЕ ПОЛУЧЕНО','lose':'ТОРГОВЕЦ ВЫИГРАЛ','push':'НИЧЬЯ'}[result]
+            self.text(message,720,532,20,LIME if result=='win' else WHITE,True,'center')
+        else:
+            self.button((452,532,252,54),'1 · ВЗЯТЬ КАРТУ','blackjack_hit',True)
+            self.button((736,532,252,54),'2 · ХВАТИТ','blackjack_stand')
+        self.button((560,613,320,50),'ESC · ВСТАТЬ ИЗ-ЗА СТОЛА','blackjack_close',size=13)
 
     def notifications(self,state,hints=()):
         now=time.monotonic();you=state['players'][state['you']]
@@ -326,7 +380,7 @@ class HUD(App):
                 else:line=(line+' '+word).strip()
             if line:lines.append(line)
             lines.append('')
-        if not you['alive'] and state['phase']=='playing':lines.insert(0,'Ты выбыл. TAB — наблюдение.')
+        if not you['alive'] and state['phase']=='playing' and state.get('mode')!='freeworld':lines.insert(0,'Ты выбыл. TAB — наблюдение.')
         if not lines:return
         lines=lines[:12]
         self.panel((1194,204,220,30+len(lines)*14),(13,24,36,215),(88,118,129,170),9)
