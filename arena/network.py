@@ -1,4 +1,4 @@
-"""LAN transport: versioned, length-prefixed JSON over TCP.
+"""Shared game transport: versioned, length-prefixed JSON over TCP.
 
 The host runs the only rules engine. Clients transmit controls and card slots.
 Reader threads never mutate game objects; a bounded queue feeds the tick thread.
@@ -6,7 +6,6 @@ Reader threads never mutate game objects; a bounded queue feeds the tick thread.
 
 from dataclasses import dataclass, field
 import json
-import math
 import queue
 import socket
 import struct
@@ -14,10 +13,12 @@ import threading
 import time
 
 from .engine import BOT_NAMES, PLAYER_COUNT, Bot, Match
+from .freeworld import FreeWorld
+from .discovery import CITY_DISCOVERY_PORT, advertise_city
 from . import VERSION
 
 PORT = 47822
-PROTOCOL = 5
+PROTOCOL = 6
 MAX_FRAME = 262144
 
 
@@ -106,11 +107,15 @@ class Peer:
 
 
 class GameServer:
-    def __init__(self, host="0.0.0.0", port=PORT, seed=None,bot_count=8):
+    def __init__(self, host="0.0.0.0", port=PORT, seed=None,bot_count=8,*,city=False,discovery_port=CITY_DISCOVERY_PORT):
         self.host, self.port = host, port
-        self.match = Match(seed)
-        self.bot_count=max(0,min(8,int(bot_count)))
-        self.bots = [Bot(i, seed) for i in range(PLAYER_COUNT)]
+        self.city=city
+        self.discovery_port=discovery_port
+        self.discovery_socket=None
+        self.discovery_thread=None
+        self.match = FreeWorld(seed,online=True) if city else Match(seed)
+        self.bot_count=0 if city else max(0,min(8,int(bot_count)))
+        self.bots = [] if city else [Bot(i, seed) for i in range(PLAYER_COUNT)]
         self.inbox = queue.Queue(maxsize=1024)
         self.peers = {}
         self.stop_event = threading.Event()
@@ -118,7 +123,7 @@ class GameServer:
         self.thread = None
         self.accept_thread = None
         self.error = ""
-        self._population()
+        if not city:self._population()
 
     def _population(self):
         self.bot_count=min(self.bot_count,PLAYER_COUNT-len(self.peers))
@@ -140,7 +145,28 @@ class GameServer:
         self.thread = threading.Thread(target=self._run, daemon=True, name="arena-server")
         self.thread.start()
         self.accept_thread.start()
+        if self.city:self._start_discovery()
         return self
+
+    def _start_discovery(self):
+        sock=None
+        try:
+            sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+            sock.bind((self.host,self.discovery_port))
+            sock.settimeout(.2)
+        except OSError:
+            # Direct connection is still available if discovery is blocked.
+            if sock:sock.close()
+            return
+        self.discovery_socket=sock
+        self.discovery_port=sock.getsockname()[1]
+        self.discovery_thread=threading.Thread(target=advertise_city,
+            args=(sock,self.stop_event,PROTOCOL,self.port,self._room_name),daemon=True,name='city-discovery')
+        self.discovery_thread.start()
+
+    def _room_name(self):
+        host=self.peers.get(0)
+        return host.name if host else 'Сетевой город'
 
     def _accept(self):
         while not self.stop_event.is_set():
@@ -201,7 +227,7 @@ class GameServer:
 
     def _join(self, sock, name):
         free = next((index for index in range(PLAYER_COUNT) if index not in self.peers), None)
-        if free is None or self.match.phase != "waiting":
+        if free is None or (not self.city and self.match.phase != "waiting"):
             message = "Комната заполнена: все 9 мест заняты." if free is None else "Матч уже начался. Хосту нужно создать новую комнату и дождаться друзей до старта."
             try:
                 sock.sendall(encode(dict(type="error", message=message)))
@@ -212,9 +238,12 @@ class GameServer:
         sock.settimeout(.15)
         peer = Peer(sock, free, name)
         self.peers[free] = peer
-        self.match.players[free].name = name
-        self.match.players[free].bot = False
-        self._population()
+        if self.city:
+            self.match.join(free,name)
+        else:
+            self.match.players[free].name = name
+            self.match.players[free].bot = False
+            self._population()
         if not self._send(peer, dict(type="welcome", you=free, protocol=PROTOCOL)):
             return
         threading.Thread(target=self._read, args=(peer,), daemon=True, name=f"arena-peer-{free}").start()
@@ -232,20 +261,34 @@ class GameServer:
                     if isinstance(action, dict):
                         self.match.action(peer.index, action.get("kind"), action.get("slot"),
                                           angle=action.get("angle"), expected=action.get("expected"),pitch=action.get('pitch'),container=action.get('container'),target=action.get('target'))
-        elif kind == "ready":
+        elif kind == "ready" and not self.city:
             if peer.index == 0 and message.get("value") is True:
                 self._population()
                 for bot in self.bots:bot.path=[];bot.path_timer=0
                 self.match.start()
-        elif kind=='settings':
+        elif kind=='settings' and not self.city:
             count=message.get('bots')
             if peer.index==0 and self.match.phase in ('waiting','game_over') and type(count) is int and 0<=count<=8:
                 self.bot_count=min(count,PLAYER_COUNT-len(self.peers))
                 self._population()
         elif kind == "ping":
             stamp = message.get("stamp")
-            if type(stamp) in (int, float) and math.isfinite(stamp):
+            if type(stamp) in (int, float) and -1e12<=stamp<=1e12:
                 self._send(peer, dict(type="pong", stamp=stamp))
+
+    def _leave(self,index,peer):
+        peer.alive=False
+        peer.sock.close()
+        del self.peers[index]
+        if self.city:
+            self.match.leave(index)
+            return
+        player=self.match.players[index]
+        player.bot=True
+        player.name=f"Бот / {BOT_NAMES[index]}"
+        player.controls={}
+        if self.match.phase in ('waiting','game_over'):self._population()
+        if self.match.phase=='playing':self.match.announce('Отключившегося игрока заменил бот')
 
     def _run(self):
         next_tick = time.monotonic()
@@ -260,20 +303,14 @@ class GameServer:
                     if kind == "join":
                         self._join(item, data)
                     elif kind == "message":
-                        self._message(item, data)
+                        try:
+                            self._message(item, data)
+                        except (ValueError, OverflowError):
+                            item.alive=False
                 now = time.monotonic()
                 for index, peer in list(self.peers.items()):
                     if not peer.alive or now - peer.last_seen > 6:
-                        peer.alive = False
-                        peer.sock.close()
-                        del self.peers[index]
-                        player = self.match.players[index]
-                        player.bot = True
-                        player.name = f"Бот / {BOT_NAMES[index]}"
-                        player.controls = {}
-                        if self.match.phase in ('waiting','game_over'):self._population()
-                        if self.match.phase == "playing":
-                            self.match.announce("Отключившегося игрока заменил бот")
+                        self._leave(index,peer)
                 for bot in self.bots:
                     if self.match.players[bot.index].bot:
                         bot.step(self.match, 1 / 60)
@@ -303,6 +340,8 @@ class GameServer:
                 peer.sock.close()
             if self.listener:
                 self.listener.close()
+            if self.discovery_socket:
+                self.discovery_socket.close()
             # Close connections accepted just before shutdown.
             while not self.inbox.empty():
                 try:
@@ -316,10 +355,14 @@ class GameServer:
         self.stop_event.set()
         if self.listener:
             self.listener.close()
+        if self.discovery_socket:
+            self.discovery_socket.close()
         if self.thread and self.thread is not threading.current_thread():
             self.thread.join(timeout=1)
         if self.accept_thread and self.accept_thread is not threading.current_thread():
             self.accept_thread.join(timeout=.4)
+        if self.discovery_thread:
+            self.discovery_thread.join(timeout=.4)
 
 
 class Client:
@@ -350,9 +393,10 @@ class Client:
         self.thread = threading.Thread(target=self._run, daemon=True, name="arena-client")
         self.thread.start()
 
-    def input(self, dx=0, dy=0, angle=0, fire=False,pitch=0,sprint=False,aim=False):
+    def input(self, dx=0, dy=0, angle=0, fire=False,pitch=0,sprint=False,aim=False,*,throttle=0,steer=0,brake=False):
         with self.lock:
-            self.controls = dict(dx=dx,dy=dy,angle=angle,fire=fire,pitch=pitch,sprint=sprint,aim=aim)
+            self.controls = dict(dx=dx,dy=dy,angle=angle,fire=fire,pitch=pitch,sprint=sprint,aim=aim,
+                                 throttle=throttle,steer=steer,brake=brake)
 
     def action(self, kind, slot=0, angle=None, expected=None,pitch=None,container=None,target=None):
         try:

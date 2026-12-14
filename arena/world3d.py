@@ -33,6 +33,24 @@ def texture_from_surface(surface,name='texture'):
     return texture
 
 
+def update_projectile_models(shapes,root,nodes,projectiles):
+    wanted={shot['id'] for shot in projectiles}
+    for key in list(nodes):
+        if key not in wanted:nodes.pop(key).removeNode()
+    for shot in projectiles:
+        if shot['id'] not in nodes:
+            grenade=shot['kind'] in ('grenade','frag') and not shot.get('fragment')
+            node=shapes.add(root,shape='sphere' if grenade else 'box',
+                            scale=(.075,.075,.075) if grenade else (.025,.4,.025),
+                            color=(1,.86,.5,1) if shot.get('basic') else rgba(CARDS[shot['kind']].color))
+            node.setLightOff()
+            nodes[shot['id']]=node
+        node=nodes[shot['id']]
+        node.setPos(*position(shot['x'],shot['y'],shot.get('z',126)/SCALE))
+        node.setH(-90-math.degrees(math.atan2(shot['vy'],shot['vx'])))
+        node.setP(math.degrees(math.atan2(shot.get('vz',0),max(1,math.hypot(shot['vx'],shot['vy'])))))
+
+
 class World:
     def __init__(self,base,hud):
         self.base,self.hud=base,hud
@@ -293,22 +311,7 @@ class World:
             near=(item['x']-viewer['x'])**2+(item['y']-viewer['y'])**2<2200**2
             node.show() if near else node.hide()
             holder.setZ(.34+math.sin(self.time*2.6+item['id'])*.045)
-        wanted={p['id'] for p in state.get('projectiles',[])}
-        for key in list(self.shots):
-            if key not in wanted:self.shots.pop(key).removeNode()
-        for shot in state.get('projectiles',[]):
-            if shot['id'] not in self.shots:
-                grenade=shot['kind'] in ('grenade','frag') and not shot.get('fragment')
-                node=self.shapes.add(self.dynamic,shape='sphere' if grenade else 'box',
-                                     scale=(.075,.075,.075) if grenade else (.025,.4,.025),
-                                     color=(1,.86,.5,1) if shot.get('basic') else rgba(CARDS[shot['kind']].color))
-                node.setLightOff()
-                self.shots[shot['id']]=node
-            node=self.shots[shot['id']]
-            z=shot.get('z',126)/SCALE
-            node.setPos(*position(shot['x'],shot['y'],z))
-            node.setH(-90-math.degrees(math.atan2(shot['vy'],shot['vx'])))
-            node.setP(math.degrees(math.atan2(shot.get('vz',0),max(1,math.hypot(shot['vx'],shot['vy'])))))
+        update_projectile_models(self.shapes,self.dynamic,self.shots,state.get('projectiles',[]))
         if aim and self.hud.aiming:
             self.target.show()
             self.target.setPos(*position(aim[0],aim[1],.045))

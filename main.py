@@ -15,7 +15,9 @@ def main():
     mode.add_argument("--check", metavar="IP", help="Проверить доступность хоста без входа в матч")
     mode.add_argument("--server", action="store_true", help="Сервер без графического окна")
     mode.add_argument('--freeworld',action='store_true',help='Свободный мир с мирными NPC')
-    parser.add_argument("--port", type=int, default=PORT, help="Порт для --server и --check")
+    mode.add_argument('--city-host',action='store_true',help='Открыть сетевой город')
+    mode.add_argument('--city-server',action='store_true',help='Сервер сетевого города без графического окна')
+    parser.add_argument("--port", type=int, default=PORT, help="Порт для серверов без окна и --check")
     parser.add_argument("--name", default="Игрок", help="Имя игрока")
     parser.add_argument('--bots',type=int,choices=range(9),default=8,help='Число ботов от 0 до 8')
     args = parser.parse_args()
@@ -29,14 +31,15 @@ def main():
         except OSError as exc:
             print(f"Нет соединения: {exc}\nПроверьте IP, общий Wi-Fi и брандмауэр.")
             return 1
-    if args.server:
+    if args.server or args.city_server:
         try:
-            server = GameServer(port=args.port,bot_count=args.bots).start()
+            server = GameServer(port=args.port,bot_count=args.bots,city=args.city_server).start()
         except OSError as exc:
             print(f"Не удалось открыть сервер: {exc}")
             return 1
         print(f"Комната: {', '.join(local_addresses()) or '127.0.0.1'}:{server.port}")
-        print("Первый подключившийся игрок запускает матч. Ctrl+C — остановить сервер.")
+        print("Город открыт для подключения." if args.city_server else "Первый подключившийся игрок запускает матч.")
+        print("Ctrl+C — остановить сервер.")
         try:
             while not server.stop_event.wait(.5):
                 pass
@@ -57,6 +60,7 @@ def main():
     interface.name = args.name[:18]
     interface.bot_count=args.bots
     if args.freeworld:app.start_freeworld()
+    if args.city_host:app.connect('city_host')
     if args.practice or args.host or args.join:
         if args.join:
             interface.address = args.join

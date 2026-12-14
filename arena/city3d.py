@@ -7,7 +7,8 @@ from .assets3d import AssetLibrary
 from .freeworld import ROAD_X,ROAD_Y
 from .geometry3d import Shapes,mesh
 from .engine import WORLD_W,WORLD_H
-from .world3d import SCALE,position,texture_from_surface
+from .ui import PLAYER_COLORS
+from .world3d import SCALE,position,texture_from_surface,update_projectile_models
 from .vehicle3d import VehicleRenderer
 
 
@@ -17,6 +18,7 @@ class CityWorld:
         self.root=base.render.attachNewNode('free-city')
         self.static=self.root.attachNewNode('district')
         self.people={};self.animals={};self.models=[];self.layout=None;self.time=0
+        self.dealer=None;self.shots={}
         self.smooth=self.shapes.make_sphere(18,10)
         self.vehicles=VehicleRenderer(self)
 
@@ -114,17 +116,32 @@ class CityWorld:
                 add(self.static,shape='cylinder',pos=(x+1.5,y,0),scale=(.05,.05,3.4),color=(.26,.3,.31,1))
                 add(self.static,shape='sphere',pos=(x+1.5,y,3.45),scale=(.17,.17,.23),color=(1,.92,.62,1))
         self.static.flattenStrong()
+        self.dealer=self.make_person('dealer',2)
+        self.dealer['root'].setPos(*position(state['dealer']['x'],state['dealer']['y']))
+        self.nameplate(self.dealer,'ТОРГОВЕЦ',(255,195,99))
+
+    def nameplate(self,actor,name,color):
+        if actor.get('name')==name:return
+        if 'label' in actor:actor['label'].removeNode()
+        actor['name']=name
+        marker=actor['root'].attachNewNode('nameplate')
+        actor['label']=marker
+        marker.setPos(0,0,1.98);marker.setBillboardPointEye()
+        font=self.base.hud.font(22,True)
+        text=font.render(name,True,color)
+        surface=pg.Surface((text.get_width()+24,38),pg.SRCALPHA)
+        pg.draw.rect(surface,(13,24,36,215),surface.get_rect(),border_radius=8)
+        surface.blit(text,text.get_rect(center=surface.get_rect().center))
+        half_width=surface.get_width()/210
+        cm=CardMaker('player name');cm.setFrame(-half_width,half_width,0,.24)
+        label=marker.attachNewNode(cm.generate())
+        label.setTexture(texture_from_surface(surface,'city nameplate'),1)
+        label.setTransparency(TransparencyAttrib.MAlpha);label.setDepthWrite(False);label.setLightOff()
 
     def make_person(self,key,index,is_player=False,is_misha=False):
         root=self.root.attachNewNode('citizen-'+str(key))
         imported=self.assets.load(root,'player' if is_player else ('misha' if is_misha else 'npcs'),index,height=1.75)
         if imported:
-            if is_misha:
-                marker=root.attachNewNode('Misha name');marker.setPos(0,0,1.98);marker.setBillboardPointEye()
-                surface=pg.Surface((256,48),pg.SRCALPHA);pg.draw.rect(surface,(13,24,36,190),(0,0,256,48),border_radius=9)
-                text=self.base.hud.font(26,True).render('МИША',True,(210,255,160));surface.blit(text,text.get_rect(center=(128,24)))
-                cm=CardMaker('Misha label');cm.setFrame(-.30,.30,0,.13);label=marker.attachNewNode(cm.generate())
-                label.setTexture(texture_from_surface(surface,'Misha name'),1);label.setTransparency(TransparencyAttrib.MAlpha);label.setDepthWrite(False);label.setLightOff()
             return dict(root=root,model=imported,phase=0,arms=[],legs=[])
         # Rounded civilian placeholder, replaced automatically when a model exists.
         skins=((.77,.55,.4,1),(.5,.32,.22,1),(.92,.73,.56,1))
@@ -152,31 +169,49 @@ class CityWorld:
     def update(self,state,dt):
         if self.layout is None:self.build(state)
         self.time+=dt
+        self.dealer['label'].show() if state['dealer']['near'] else self.dealer['label'].hide()
         self.vehicles.update(state,dt)
-        player=state['players'][state['you']]
-        people=[dict(index=-1,x=player['x'],y=player['y'],z=player.get('z',0),angle=player['angle'],
-                     moving=bool(player.get('sprinting') or self.base.movement()!=(0,0)),sprinting=player.get('sprinting',False))]+state['npcs']
-        for p in people:
-            key=p['index'];is_player=key==-1
-            if key not in self.people:self.people[key]=self.make_person(key,max(0,key),is_player,p.get('model')=='misha')
+        update_projectile_models(self.shapes,self.root,self.shots,state['projectiles'])
+        people=[(('player',p['index']),p) for p in state['players'] if p['alive']]
+        people.extend((('npc',p['index']),p) for p in state['npcs'])
+        present={key for key,_ in people}
+        for key in self.people.keys()-present:
+            actor=self.people.pop(key)
+            if actor['model']:actor['model'].cleanup()
+            actor['root'].removeNode()
+        for key,p in people:
+            is_player=key[0]=='player'
+            mine=is_player and p['index']==state['you']
+            if key not in self.people:self.people[key]=self.make_person(key,p['index'],is_player,p.get('model')=='misha')
             actor=self.people[key];root=actor['root']
-            root.setPos(*position(p['x'],p['y'],p.get('z',0)/SCALE));root.setH(-90-math.degrees(p['angle']))
+            if is_player and not mine:self.nameplate(actor,p['name'],PLAYER_COLORS[p['index']])
+            if p.get('model')=='misha':self.nameplate(actor,p['name'],(210,255,160))
+            x,y=self.base.hud.positions.get(p['index'],(p['x'],p['y'])) if is_player else (p['x'],p['y'])
+            z=self.base.hud.heights.get(p['index'],p.get('z',0)/SCALE) if is_player else 0
+            root.setPos(*position(x,y,z));root.setH(-90-math.degrees(p['angle']))
             distance=(root.getPos(self.base.render)-self.base.camera.getPos(self.base.render)).length()
-            root.show() if (distance<65 and not (is_player and distance<1)) else root.hide()
-            moving=p.get('moving',False) and not (is_player and self.base.hud.paused)
+            root.show() if (distance<65 and not (mine and distance<1)) else root.hide()
+            moving=p.get('moving',False) and not (mine and self.base.hud.paused)
             actor['phase']+=dt*(13 if p.get('sprinting') else 7)
-            driving=is_player and state.get('driving') is not None
-            if actor['model']:actor['model'].animate(moving,p.get('sprinting',False),state='drive' if driving else ('talk' if p.get('talking',0)>0 else None))
+            driving=p.get('driving')
+            if actor['model']:actor['model'].animate(moving,p.get('sprinting',False),state='drive' if driving is not None else ('talk' if p.get('talking',0)>0 else None))
             else:
                 for i,leg in enumerate(actor['legs']):leg.setP(math.sin(actor['phase']+i*math.pi)*24 if moving else 0)
                 for i,arm in enumerate(actor['arms']):arm.setP(-math.sin(actor['phase']+i*math.pi)*21 if moving else 0)
-            if driving:
-                car=next(c for c in state['vehicles'] if c['index']==state['driving'])
-                vehicle=self.vehicles.cars[car['index']]['root']
+            if driving is not None:
+                vehicle=self.vehicles.cars[driving]['root']
                 root.setPos(vehicle.getPos(self.base.render)+vehicle.getQuat(self.base.render).xform(Vec3(-.62,-.35,.12)))
                 root.setH(vehicle.getH(self.base.render))
                 for leg in actor['legs']:leg.setP(-75)
                 for arm in actor['arms']:arm.setP(65)
+            if p.get('armed') and 'weapon' not in actor:
+                weapon=root.attachNewNode('city weapon')
+                weapon.setPos(.27,.18,.96)
+                self.shapes.add(weapon,pos=(0,.06,.02),scale=(.065,.24,.065),color=(.16,.19,.23,1))
+                self.shapes.add(weapon,pos=(0,0,-.035),scale=(.06,.07,.11),color=(.12,.14,.18,1))
+                actor['weapon']=weapon
+            if 'weapon' in actor:
+                actor['weapon'].show() if driving is None and p.get('armed') else actor['weapon'].hide()
         wanted={a['index'] for a in state.get('animals',[])}
         for key,model in self.animals.items():
             if model and key not in wanted:model.root.hide()
@@ -201,6 +236,7 @@ class CityWorld:
             model.root.show() if distance<75 else model.root.hide()
 
     def close(self):
+        if self.dealer and self.dealer['model']:self.dealer['model'].cleanup()
         for person in self.people.values():
             if person['model']:person['model'].cleanup()
         for model in self.models:model.cleanup()

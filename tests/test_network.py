@@ -3,7 +3,11 @@ import struct
 import time
 import threading
 import unittest
+from unittest.mock import patch
 
+from arena.blackjack import Blackjack
+from arena.discovery import CityRoom, discover_cities
+from arena.freeworld import DEALER
 from arena.network import Client, Frames, GameServer, PROTOCOL, check_connection, encode, receive_one
 from arena.engine import PLAYER_COUNT
 
@@ -16,6 +20,64 @@ def until(predicate, timeout=4):
             return value
         time.sleep(.02)
     raise AssertionError("Timed out waiting for network state")
+
+
+class CityNetworkTests(unittest.TestCase):
+    def test_late_join_private_blackjack_pvp_respawn_and_slot_reuse(self):
+        class CityFixture(GameServer):
+            def _join(self,sock,name):
+                super()._join(sock,name)
+                peer=next((peer for peer in self.peers.values() if peer.sock is sock),None)
+                if peer:
+                    player=self.match.players[peer.index]
+                    player.x=DEALER[0]+(-100 if peer.index==0 else 400)
+                    player.y=DEALER[1]
+
+        def winning_hand(rng,turn):
+            game=Blackjack(rng,turn)
+            game.hand,game.dealer,game.result=['K','9'],['K','7'],None
+            return game
+
+        server=CityFixture(host='127.0.0.1',port=0,seed=5,city=True,discovery_port=0).start()
+        self.addCleanup(server.close)
+
+        def join(name):
+            client=Client('127.0.0.1',server.port,name)
+            self.addCleanup(client.close)
+            until(client.snapshot)
+            return client
+
+        host=join('Хост')
+        self.assertEqual(host.snapshot()['phase'],'playing')
+        self.assertEqual(discover_cities(PROTOCOL,server.discovery_port,timeout=.4),
+                         [CityRoom('127.0.0.1',server.port,'Хост')])
+        guest=join('Гость')
+        self.assertEqual(guest.snapshot()['mode'],'freeworld')
+        with patch('arena.freeworld.Blackjack',side_effect=winning_hand):
+            host.action('interact')
+            game=until(lambda:host.snapshot()['blackjack'])
+            self.assertEqual(game['dealer'],['K',None])
+            self.assertIsNone(guest.snapshot()['blackjack'])
+            self.assertFalse(guest.snapshot()['players'][0]['armed'])
+            host.action('blackjack_stand',expected=game['turn'])
+            until(lambda:host.snapshot()['players'][0]['armed'])
+            self.assertEqual(host.snapshot()['blackjack']['result'],'win')
+        host.action('blackjack_close')
+        until(lambda:host.snapshot()['blackjack'] is None)
+        for health in (66,32,0):
+            host.action('city_shoot',angle=0,pitch=0)
+            until(lambda:guest.snapshot()['players'][1]['health']==health)
+            if health:
+                fired_at=guest.snapshot()['time']
+                until(lambda:guest.snapshot()['time']-fired_at>=.45)
+        self.assertGreater(guest.snapshot()['respawn'],0)
+        until(lambda:guest.snapshot()['players'][1]['health']==100,timeout=5)
+        host.close()
+        until(lambda:not guest.snapshot()['players'][0]['active'])
+        replacement=join('Новый')
+        self.assertEqual(replacement.you,0)
+        self.assertFalse(replacement.snapshot()['players'][0]['armed'])
+        self.assertFalse(server.error)
 
 
 class FramingTests(unittest.TestCase):
