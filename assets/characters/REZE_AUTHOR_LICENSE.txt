@@ -1,0 +1,30 @@
+// Info Regarding The Project Files //
+
+    --This project is for NONCOMMERCIAL and PERSONAL use only--
+
+    --The model itself (.blend, FBX, OBJ, DAE, VRM, ETC) cannot be redistributed or shared without permission--
+
+Feel free to use the project to animate or study however please do give credit if it is used in any animations or studies.
+Please tag me in anything you use her in, I'd love to see it!
+
+
+// Rig Info //
+
+    --The rig was made using using Auto Rig Pro. If you do not have access to this addon, please install
+    the included "rig_tools" addon for full functionality.
+
+    --It is recommended to use Blender 4.0 or above, otherwise reference bones will appear in pose mode
+    when they shouldn't.
+
+    --This rig was originally built in Blender 4.5.5 LTS so if you are having issues with Blender 5.0
+    or above, I recommend using 4.5.5 LTS.
+
+    --To make her blink, adjust the custom property on the "eye" bone. This will control the "Blink" shape key.
+
+
+Be warned, the rig is a touch bit janky but regardless I do hope you enjoy the model!
+
+Thank you, and have a wonderful day.
+-Keven (KeyframeChef)
+
+This model is an unofficial fan work provided for non-commercial, personal use only. No copyright infringement is intended.

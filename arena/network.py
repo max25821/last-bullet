@@ -16,8 +16,8 @@ import time
 from .engine import BOT_NAMES, PLAYER_COUNT, Bot, Match
 from . import VERSION
 
-PORT = 47821
-PROTOCOL = 2
+PORT = 47822
+PROTOCOL = 5
 MAX_FRAME = 262144
 
 
@@ -106,9 +106,10 @@ class Peer:
 
 
 class GameServer:
-    def __init__(self, host="0.0.0.0", port=PORT, seed=None):
+    def __init__(self, host="0.0.0.0", port=PORT, seed=None,bot_count=8):
         self.host, self.port = host, port
         self.match = Match(seed)
+        self.bot_count=max(0,min(8,int(bot_count)))
         self.bots = [Bot(i, seed) for i in range(PLAYER_COUNT)]
         self.inbox = queue.Queue(maxsize=1024)
         self.peers = {}
@@ -117,6 +118,11 @@ class GameServer:
         self.thread = None
         self.accept_thread = None
         self.error = ""
+        self._population()
+
+    def _population(self):
+        self.bot_count=min(self.bot_count,PLAYER_COUNT-len(self.peers))
+        self.match.configure_population(set(self.peers),self.bot_count)
 
     def start(self):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -208,6 +214,7 @@ class GameServer:
         self.peers[free] = peer
         self.match.players[free].name = name
         self.match.players[free].bot = False
+        self._population()
         if not self._send(peer, dict(type="welcome", you=free, protocol=PROTOCOL)):
             return
         threading.Thread(target=self._read, args=(peer,), daemon=True, name=f"arena-peer-{free}").start()
@@ -224,10 +231,17 @@ class GameServer:
                 for action in actions[:8]:
                     if isinstance(action, dict):
                         self.match.action(peer.index, action.get("kind"), action.get("slot"),
-                                          angle=action.get("angle"), expected=action.get("expected"))
+                                          angle=action.get("angle"), expected=action.get("expected"),pitch=action.get('pitch'),container=action.get('container'),target=action.get('target'))
         elif kind == "ready":
             if peer.index == 0 and message.get("value") is True:
+                self._population()
+                for bot in self.bots:bot.path=[];bot.path_timer=0
                 self.match.start()
+        elif kind=='settings':
+            count=message.get('bots')
+            if peer.index==0 and self.match.phase in ('waiting','game_over') and type(count) is int and 0<=count<=8:
+                self.bot_count=min(count,PLAYER_COUNT-len(self.peers))
+                self._population()
         elif kind == "ping":
             stamp = message.get("stamp")
             if type(stamp) in (int, float) and math.isfinite(stamp):
@@ -257,6 +271,7 @@ class GameServer:
                         player.bot = True
                         player.name = f"Бот / {BOT_NAMES[index]}"
                         player.controls = {}
+                        if self.match.phase in ('waiting','game_over'):self._population()
                         if self.match.phase == "playing":
                             self.match.announce("Отключившегося игрока заменил бот")
                 for bot in self.bots:
@@ -268,6 +283,8 @@ class GameServer:
                     for peer in list(self.peers.values()):
                         state = self.match.snapshot(peer.index)
                         state["connected"] = len(self.peers)
+                        state['settings']=dict(bots=self.bot_count,bot_limit=min(8,PLAYER_COUNT-len(self.peers)),capacity=PLAYER_COUNT)
+                        state['participants']=sum(p.active for p in self.match.players)
                         self._send(peer, state)
                 next_tick += 1 / 60
                 delay = next_tick - time.monotonic()
@@ -333,17 +350,20 @@ class Client:
         self.thread = threading.Thread(target=self._run, daemon=True, name="arena-client")
         self.thread.start()
 
-    def input(self, dx=0, dy=0, angle=0, fire=False):
+    def input(self, dx=0, dy=0, angle=0, fire=False,pitch=0,sprint=False,aim=False):
         with self.lock:
-            self.controls = dict(dx=dx, dy=dy, angle=angle, fire=fire)
+            self.controls = dict(dx=dx,dy=dy,angle=angle,fire=fire,pitch=pitch,sprint=sprint,aim=aim)
 
-    def action(self, kind, slot=0, angle=None, expected=None):
+    def action(self, kind, slot=0, angle=None, expected=None,pitch=None,container=None,target=None):
         try:
             action = dict(kind=kind, slot=slot)
             if angle is not None:
                 action["angle"] = angle
             if expected is not None:
                 action["expected"] = expected
+            if pitch is not None:action['pitch']=pitch
+            if container is not None:action['container']=container
+            if target is not None:action['target']=target
             self.actions.put_nowait(action)
         except queue.Full:
             pass
@@ -353,6 +373,10 @@ class Client:
             self.messages.put_nowait(dict(type="ready", value=value))
         except queue.Full:
             pass
+
+    def configure_bots(self,count):
+        try:self.messages.put_nowait(dict(type='settings',bots=count))
+        except queue.Full:pass
 
     def snapshot(self):
         with self.lock:

@@ -27,7 +27,7 @@ RED = (255, 126, 115)
 BLUE = (110, 198, 255)
 PLAYER_COLORS = (LIME, BLUE, (242, 195, 112), (194, 166, 255), (249, 147, 197),
                  (96, 223, 201), (255, 174, 96), (163, 188, 230), (225, 229, 156))
-VIEW = pg.Rect(28, 116, 1056, 570)
+VIEW = pg.Rect(0, 0, WIDTH, HEIGHT)
 
 
 class Sounds:
@@ -70,6 +70,7 @@ class App:
         self.running = True
         self.page = "menu"
         self.name = "Игрок"
+        self.bot_count=8
         self.address = ""
         self.addresses = []
         self.focus = "name"
@@ -164,14 +165,18 @@ class App:
     def icon(surface, kind, center, size, color, width=3):
         x, y = center
         s = size
-        if kind in ("pistol", "rifle", "shotgun"):
-            length = s * (1.1 if kind == "rifle" else .9)
-            pg.draw.rect(surface, color, (x-length, y-s*.4, length*2, s*.46), width, border_radius=max(1, int(s*.1)))
-            pg.draw.lines(surface, color, False, [(x-s*.4, y), (x-s*.55, y+s*.7), (x-s*.12, y+s*.7), (x+s*.08, y)], width)
-            if kind == "rifle":
-                pg.draw.circle(surface, color, (round(x), round(y-s*.63)), max(2, round(s*.17)), width)
-            elif kind == "shotgun":
-                pg.draw.line(surface, color, (x, y+s*.16), (x+length, y+s*.16), width)
+        codes={'airstrike':'A','mine':'!','thorns':'S','cloak':'C','slime':'~','automatic':'3','frag':'8','flamer':'F','poison':'P','antidote':'+','hook':'J','radar':'R','energy':'E','turret':'T','theft':'?','illusion':'I','fridge':'*'}
+        if kind in codes:
+            pg.draw.circle(surface,color,(round(x),round(y)),max(2,round(s)),width)
+            glyph=pg.font.Font(None,max(12,round(s*1.55))).render(codes[kind],True,color)
+            surface.blit(glyph,glyph.get_rect(center=(round(x),round(y))))
+        elif kind=='rifle':
+            pg.draw.lines(surface,color,False,[(x-s*1.2,y+s*.35),(x-s*.65,y),(x+s*.45,y),
+                                              (x+s*.45,y-s*.25),(x-s*.65,y-s*.25),
+                                              (x-s*1.2,y-s*.05),(x-s*1.2,y+s*.35)],width)
+            pg.draw.line(surface,color,(x+s*.45,y-s*.14),(x+s*1.3,y-s*.14),width)
+            pg.draw.line(surface,color,(x-s*.1,y),(x-s*.25,y+s*.5),width)
+            pg.draw.line(surface,color,(x-s*.4,y-s*.52),(x+s*.2,y-s*.52),width)
         elif kind == "grenade":
             pg.draw.circle(surface, color, (round(x), round(y+s*.15)), round(s*.7), width)
             pg.draw.line(surface, color, (x-s*.2, y-s*.6), (x+s*.2, y-s*.9), width)
@@ -210,15 +215,15 @@ class App:
         pg.draw.line(self.canvas, LINE, (28, 93), (1412, 93))
         self.text("П К", 40, 30, 25, LIME, True)
         self.text("ПОСЛЕДНЯЯ КАРТА", 116, 31, 22, WHITE, True)
-        self.text(f"BATTLE ROYALE  /  9 УЧАСТНИКОВ  /  v{VERSION}", 1396, 36, 13, MUTED, align="right")
+        self.text(f"КАРТОЧНЫЕ ДУЭЛИ  /  ДО 9 ИГРОКОВ  /  v{VERSION}", 1396, 36, 13, MUTED, align="right")
 
     def menu(self):
         self.backdrop()
         self.text("ЛУТАЙ. ДУМАЙ. ВЫЖИВАЙ.", 66, 154, 15, LIME, True)
         self.text("ПОСЛЕДНЯЯ", 60, 193, 76, WHITE, True)
         self.text("КАРТА", 60, 275, 98, LIME, True)
-        self.wrap("Девять участников. Тринадцать видов карт.\nДуэли вблизи. Одноразовое оружие издалека.", 67, 400, 750, 22, WHITE, 31)
-        for x, label in ((67, "СЛУЧАЙНАЯ КАРТА"), (288, "LAN: MAC + WINDOWS"), (530, "СВОБОДНЫЕ МЕСТА — БОТЫ")):
+        self.wrap("Собирай карты. Сблизился — играй один на один.\nСлучайные значения меняют каждую дуэль.",67,400,750,22,WHITE,31)
+        for x,label in ((67,'СЛУЧАЙНАЯ КАРТА'),(288,'LAN: MAC + WINDOWS'),(530,'0–8 БОТОВ НА ВЫБОР')):
             self.text(label, x, 494, 12, MUTED, True)
         # Three oversized collectible cards form the hero artwork.
         for i, (kind, angle) in enumerate((("attack", 12), ("shield", -2), ("heal", -14))):
@@ -229,7 +234,8 @@ class App:
             self.text("П К  /  0" + str(i + 1), 17, 15, 12, card.color, True, surface=tile)
             self.icon(tile, kind, (92, 92), 33, card.color, 4)
             self.text(card.name, 92, 151, 20, WHITE, True, "center", tile)
-            self.text(("24 УРОНА", "28 БРОНИ", "26 ЗДОРОВЬЯ")[i], 92, 184, 12, card.color, align="center", surface=tile)
+            unit=('УРОНА','БРОНИ','ЗДОРОВЬЯ')[i]
+            self.text(f'{card.minimum}–{card.maximum} {unit}',92,184,12,card.color,align='center',surface=tile)
             tile = pg.transform.rotozoom(tile, angle, 1)
             self.canvas.blit(tile, (91 + i * 205, 560 + (14 if i != 1 else 0)))
         self.panel((926, 148, 454, 663))
@@ -237,15 +243,19 @@ class App:
         self.text("ИМЯ ИГРОКА", 956, 228, 12, MUTED, True)
         self.field("name", (954, 250, 398, 52), "Как тебя зовут?")
         self.button((954, 326, 398, 57), "СОЗДАТЬ LAN-КОМНАТУ  →", "host", True)
-        self.button((954, 395, 398, 51), "ТРЕНИРОВКА С 8 БОТАМИ", "practice")
-        pg.draw.line(self.canvas, LINE, (954, 480), (1352, 480))
-        self.text("ПОДКЛЮЧИТЬСЯ К ДРУГУ", 956, 503, 12, MUTED, True)
-        self.field("address", (954, 527, 398, 52), "IP хоста, например 172.20.10.2")
-        self.button((954, 595, 398, 55), "ПОДКЛЮЧИТЬСЯ  →", "join")
+        self.button((954,395,398,51),f'ТРЕНИРОВКА · БОТОВ: {self.bot_count}','practice')
+        self.text(f'БОТОВ В НОВОЙ ИГРЕ: {self.bot_count}',956,459,11,MUTED,True)
+        self.button((1226,452,55,25),'−','menu_bots_minus',enabled=self.bot_count>0,size=17)
+        self.button((1297,452,55,25),'+','menu_bots_plus',enabled=self.bot_count<8,size=17)
+        self.button((954,490,398,49),'GTA 6 ЗДОРОВОГО ЧЕЛОВЕКА','freeworld',size=14)
+        pg.draw.line(self.canvas, LINE, (954, 550), (1352, 550))
+        self.text("ПОДКЛЮЧИТЬСЯ К ДРУГУ",956,568,12,MUTED,True)
+        self.field("address",(954,590,398,48),"IP хоста, например 172.20.10.2")
+        self.button((954,651,398,49),"ПОДКЛЮЧИТЬСЯ  →","join")
         if self.error:
-            self.wrap(self.error, 956, 668, 394, 14, RED, 21)
+            self.wrap(self.error,956,718,394,13,RED,20)
         else:
-            self.wrap("Один Wi-Fi или точка доступа телефона.\nСвободные места занимают боты.", 956, 680, 394, 15, MUTED, 24)
+            self.wrap('LAN — общий Wi-Fi или точка доступа телефона.\nСвободный мир — прогулка с мирными NPC.',956,724,394,13,MUTED,22)
         self.text("WASD / СТРЕЛКИ — ДВИЖЕНИЕ     1–8 — КАРТЫ     F11 — ПОЛНЫЙ ЭКРАН", 66, 860, 12, MUTED)
 
     def connect(self, mode):
@@ -272,12 +282,13 @@ class App:
         self.connection_token += 1
         token = self.connection_token
         name = self.name.strip() or "Игрок"
+        bots=self.bot_count
         def work():
             server = client = None
             try:
                 if mode != "join":
                     server = GameServer(host="127.0.0.1" if mode == "practice" else "0.0.0.0",
-                                        port=0 if mode == "practice" else PORT).start()
+                                        port=0 if mode == "practice" else PORT,bot_count=bots).start()
                     port_actual = server.port
                 else:
                     port_actual = port
@@ -349,7 +360,7 @@ class App:
                 for event in state["events"]:
                     if event["id"] > self.last_event:
                         self.last_event = event["id"]
-                        if event["kind"] in ("hit", "card", "loot", "death", "duel", "blast", "escape", "spark"):
+                        if event["kind"] in ("hit", "card", "loot", "death", "duel", "blast", "escape", "spark", "confirm"):
                             self.effects.append(dict(event, born=time.monotonic()))
                         if event["kind"] != "loot" or event["owner"] == state["you"]:
                             self.sounds.play(event["kind"])
@@ -360,7 +371,7 @@ class App:
         state = self.state
         self.panel((330, 124, 780, 670))
         self.text("ЛОББИ / ДЕВЯТЬ МЕСТ", 370, 152, 30, WHITE, True)
-        self.text("Пригласи друзей. Свободные места уже заняли боты.", 370, 198, 17, MUTED)
+        self.text("Пригласи друзей. Хост выбирает число ботов кнопками − / +.",370,198,17,MUTED)
         if self.server:
             address = f"{self.addresses[0] if self.addresses else '127.0.0.1'}:{self.server.port}"
         elif self.client:
@@ -375,12 +386,17 @@ class App:
         for i, player in enumerate(state["players"]):
             y = 308 + i * 33
             self.panel((370, y, 700, 29), (27, 38, 47), None, 6)
-            pg.draw.circle(self.canvas, PLAYER_COLORS[i], (395, y + 14), 5)
-            self.text(player["name"], 416, y + 5, 15, WHITE, True)
-            tag = "БОТ" if player["bot"] else ("ТЫ / ХОСТ" if i == state["you"] == 0 else ("ТЫ" if i == state["you"] else "В СЕТИ"))
+            active=player.get('active',True)
+            pg.draw.circle(self.canvas,PLAYER_COLORS[i] if active else LINE,(395,y+14),5)
+            self.text(player['name'] if active else 'Свободное место',416,y+5,15,WHITE if active else MUTED,True)
+            tag=('БОТ' if player['bot'] else ('ТЫ / ХОСТ' if i==state['you']==0 else ('ТЫ' if i==state['you'] else 'В СЕТИ'))) if active else 'ПУСТО'
             self.text(tag, 1050, y + 8, 11, MUTED, True, "right")
         humans = state.get("connected", 1)
-        self.text(f"Людей: {humans} / {PLAYER_COUNT}    ·    Ботов: {PLAYER_COUNT - humans}", 370, 621, 16, MUTED)
+        settings=state.get('settings',{'bots':8,'bot_limit':8})
+        self.text(f"Людей: {humans} · Участников: {state.get('participants',9)} / {PLAYER_COUNT}",370,621,15,MUTED)
+        self.text(f"БОТОВ: {settings['bots']}",800,621,14,LIME,True)
+        self.button((946,612,53,34),'−','room_bots_minus',enabled=state['you']==0 and settings['bots']>0,size=20)
+        self.button((1017,612,53,34),'+','room_bots_plus',enabled=state['you']==0 and settings['bots']<settings['bot_limit'],size=20)
         if state["you"] == 0:
             self.button((370, 658, 454, 58), "НАЧАТЬ МАТЧ  →", "ready", True)
         else:
@@ -488,7 +504,8 @@ class App:
         pg.draw.rect(self.canvas, LINE, VIEW, 1, border_radius=3)
         if self.aiming and VIEW.collidepoint(self.mouse) and you["duel"] is None and you["alive"] and not self.paused:
             mx, my = self.mouse
-            color = CARDS[self.aiming[1]].color
+            slot,identity=self.aiming
+            color=CARDS[you['hand'][slot]['kind']].color if slot<len(you['hand']) and you['hand'][slot]['id']==identity else WHITE
             pg.draw.circle(self.canvas, color, (round(mx),round(my)), 11, 1)
             for dx, dy in ((-1,0),(1,0),(0,-1),(0,1)):
                 pg.draw.line(self.canvas, color, (mx+dx*15,my+dy*15), (mx+dx*21,my+dy*21), 2)
@@ -550,8 +567,8 @@ class App:
         you = state["players"][state["you"]]
         hand = you["hand"]
         if self.aiming:
-            slot, kind = self.aiming
-            if slot >= len(hand) or hand[slot] != kind or you["duel"] is not None or not you["alive"]:
+            slot,identity=self.aiming
+            if slot>=len(hand) or hand[slot]['id']!=identity or you['duel'] is not None or not you['alive']:
                 self.aiming = None
         self.selected = clamp(self.selected, 0, max(0, len(hand) - 1))
         self.text(f"ТВОИ КАРТЫ   {len(hand)} / {MAX_HAND}", 28, 704, 12, MUTED, True)
@@ -565,17 +582,18 @@ class App:
                 self.panel(rect, (16, 25, 33), (35, 46, 54), 10)
                 self.text("+", rect.centerx, y + 42, 28, (48, 63, 69), align="center")
                 continue
-            card = CARDS[hand[i]]
+            instance=hand[i]
+            card=CARDS[instance['kind']]
             hover = rect.collidepoint(self.mouse) and not self.paused
             if hover:
                 self.selected = i
                 rect.y -= 5
             usable = you["alive"] and ((duel and duel["turn"] == state["you"] and card.kind != "adrenaline")
                                          or (not duel and (card.category in ("ranged", "survival") or (card.category == "heal" and you["health"] < 100))))
-            armed = self.aiming == (i, card.kind)
+            armed=self.aiming==(i,instance['id'])
             self.panel(rect, (42, 49, 44) if armed else ((30, 43, 49) if usable else (23, 32, 41)), card.color if hover or self.selected == i or armed else LINE, 10)
             self.text(str(i + 1), x + 11, rect.y + 9, 12, card.color, True)
-            self.text(str(card.power), rect.right - 10, rect.y + 9, 15, card.color, True, "right")
+            self.text(str(instance['power']),rect.right-10,rect.y+9,15,card.color,True,'right')
             self.icon(self.canvas, card.kind, (rect.centerx, rect.y + 54), 19, card.color, 3)
             self.text(card.name, rect.centerx, rect.y + 88, 14, WHITE, True, "center")
             label = "ПРИЦЕЛ ВКЛ" if armed else ("ПРИЦЕЛИТЬСЯ" if card.kind in RANGED and not duel else ("СЫГРАТЬ" if usable else "В ДУЭЛИ"))
@@ -590,7 +608,7 @@ class App:
         self.panel((1104, 704, 308, 157))
         self.text("КАРТА В РУКЕ", 1124, 719, 11, MUTED, True)
         if hand:
-            card = CARDS[hand[self.selected]]
+            card=CARDS[hand[self.selected]['kind']]
             self.text(card.name, 1124, 743, 21, card.color, True)
             self.wrap(card.description, 1124, 778, 268, 14, WHITE, 23)
         else:
@@ -688,6 +706,11 @@ class App:
             self.paused = not self.paused
         elif action in ("pass", "flee") and self.client:
             self.client.action(action, 0)
+        elif action in ('menu_bots_minus','menu_bots_plus'):
+            self.bot_count=max(0,min(8,self.bot_count+(1 if action.endswith('plus') else -1)))
+        elif action in ('room_bots_minus','room_bots_plus') and self.client and self.state:
+            value=self.state.get('settings',{}).get('bots',0)+(1 if action.endswith('plus') else -1)
+            self.client.configure_bots(value)
 
     def choose_card(self, slot):
         if not self.client or not self.state or self.state["phase"] != "playing":
@@ -697,21 +720,22 @@ class App:
         if not 0 <= slot < len(hand):
             return
         self.selected = slot
-        if hand[slot] in RANGED and you["duel"] is None and you["alive"]:
-            self.aiming = None if self.aiming == (slot, hand[slot]) else (slot, hand[slot])
+        instance=hand[slot]
+        if instance['kind'] in RANGED and you['duel'] is None and you['alive']:
+            self.aiming=None if self.aiming==(slot,instance['id']) else (slot,instance['id'])
         else:
             self.aiming = None
-            self.client.action("card", slot, expected=hand[slot])
+            self.client.action('card',slot,expected=instance['id'])
 
     def shoot_at(self, point):
         if not self.aiming or not self.client or not self.state:
             return
         you = self.state["players"][self.state["you"]]
-        slot, kind = self.aiming
-        if you["alive"] and you["duel"] is None and slot < len(you["hand"]) and you["hand"][slot] == kind:
+        slot,identity=self.aiming
+        if you['alive'] and you['duel'] is None and slot<len(you['hand']) and you['hand'][slot]['id']==identity:
             wx, wy = point[0]-VIEW.x+self.camera[0], point[1]-VIEW.y+self.camera[1]
             angle = math.atan2(wy-you["y"], wx-you["x"])
-            self.client.action("card", slot, angle=angle, expected=kind)
+            self.client.action('card',slot,angle=angle,expected=identity)
         self.aiming = None
 
     def logical_mouse(self, pos):
@@ -719,6 +743,11 @@ class App:
         scale = min(ww / WIDTH, wh / HEIGHT)
         return ((pos[0] - (ww - WIDTH * scale) / 2) / scale,
                 (pos[1] - (wh - HEIGHT * scale) / 2) / scale)
+
+    def drop_card(self,slot):
+        if not self.client or not self.state:return
+        hand=self.state['players'][self.state['you']]['hand']
+        if 0<=slot<len(hand):self.client.action('drop',slot,expected=hand[slot]['id'])
 
     def paste(self):
         try:
@@ -768,7 +797,7 @@ class App:
                     if self.aiming:
                         self.aiming = None
                     else:
-                        self.client.action("drop", self.selected)
+                        self.drop_card(self.selected)
             elif event.type == pg.KEYDOWN:
                 if event.key == pg.K_F11:
                     self.fullscreen = not self.fullscreen
@@ -807,7 +836,7 @@ class App:
                         self.choose_card(event.key - pg.K_1)
                     elif event.key == pg.K_q:
                         self.aiming = None
-                        self.client.action("drop", self.selected)
+                        self.drop_card(self.selected)
                     elif event.key == pg.K_f:
                         self.client.action("flee", 0)
                     elif event.key == pg.K_SPACE:

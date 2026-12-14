@@ -17,10 +17,10 @@ def main():
         if not python.exists():
             print("Первый запуск: создаём окружение игры…", flush=True)
             venv.create(environment, with_pip=True)
-        check = subprocess.run([str(python), "-c", "import importlib.metadata; assert importlib.metadata.version('pygame-ce') == '2.5.8'"],
+        check = subprocess.run([str(python), "-c", "import importlib.metadata as m; assert m.version('pygame-ce') == '2.5.8'; assert m.version('panda3d') == '1.10.16'; assert m.version('panda3d-gltf') == '1.3.0'; assert m.version('panda3d-simplepbr') == '0.13.1'"],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if check.returncode:
-            print("Устанавливаем Pygame. Для первого запуска нужен интернет…", flush=True)
+            print("Устанавливаем 3D-движок и интерфейс. Первый запуск требует интернета…", flush=True)
             subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-r", str(root / "requirements.txt")], check=True)
         return subprocess.call([str(python), str(root / "main.py"), *sys.argv[1:]], cwd=root)
     except (OSError, subprocess.CalledProcessError) as exc:

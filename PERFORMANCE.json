@@ -1,0 +1,23 @@
+{
+  "version": "2.3.0-roadster",
+  "mode": "freeworld-driving",
+  "renderer": "Apple M4",
+  "resolution": [
+    1280,
+    720
+  ],
+  "pedestrians": 24,
+  "animals": 3,
+  "cars": 3,
+  "native_window": true,
+  "mouse_capture_verified": true,
+  "bear_seated_and_burning": true,
+  "burn_remaining": 50.01,
+  "seconds": 8.001,
+  "fps_average": 59.87,
+  "frame_ms_p95": 29.121,
+  "frame_ms_p99": 29.217,
+  "frame_cap": 60,
+  "load": "Native vehicle driving/braking, third-person chase camera, animated animals, seated bear with fire and smoke.",
+  "note": "Short local sample; imported character models and other hardware can change performance."
+}

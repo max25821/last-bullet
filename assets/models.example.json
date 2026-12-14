@@ -1,0 +1,41 @@
+{
+  "player": {
+    "path": "characters/player.glb",
+    "hpr": [
+      0,
+      0,
+      0
+    ],
+    "animations": {
+      "idle": "Idle",
+      "walk": "Walk",
+      "run": "Run",
+      "drive": "Drive"
+    },
+    "reference_animation": "Idle"
+  },
+  "npcs": [
+    {
+      "path": "characters/npc_01.glb",
+      "hpr": [
+        0,
+        0,
+        0
+      ],
+      "animations": {
+        "idle": "Idle",
+        "walk": "Walk"
+      }
+    }
+  ],
+  "buildings": [
+    {
+      "path": "buildings/house_01.obj",
+      "hpr": [
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

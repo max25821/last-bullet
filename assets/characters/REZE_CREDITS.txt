@@ -1,0 +1,5 @@
+Reze model and original rig: KeyframeChef (Keven)
+https://keyframechef.gumroad.com/l/reze
+Local animation: Idle, Walk, Run, Drive.
+Personal, noncommercial use only. Do not redistribute model files without author permission.
+License: REZE_AUTHOR_LICENSE.txt

@@ -7,15 +7,17 @@ from arena.network import GameServer, PORT, check_connection, local_addresses
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Последняя карта — карточный battle royale, до восьми ботов")
+    parser = argparse.ArgumentParser(description="Последняя карта 3D — дуэли 1 на 1, случайные карты, настройка ботов")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--practice", action="store_true", help="Сразу открыть тренировку с восемью ботами")
+    mode.add_argument("--practice", action="store_true", help="Сразу открыть тренировку с выбранным числом ботов")
     mode.add_argument("--host", action="store_true", help="Сразу создать LAN-комнату")
     mode.add_argument("--join", metavar="IP", help="Подключиться к комнате")
     mode.add_argument("--check", metavar="IP", help="Проверить доступность хоста без входа в матч")
     mode.add_argument("--server", action="store_true", help="Сервер без графического окна")
+    mode.add_argument('--freeworld',action='store_true',help='Свободный мир с мирными NPC')
     parser.add_argument("--port", type=int, default=PORT, help="Порт для --server и --check")
     parser.add_argument("--name", default="Игрок", help="Имя игрока")
+    parser.add_argument('--bots',type=int,choices=range(9),default=8,help='Число ботов от 0 до 8')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Порт должен быть от 1 до 65535")
@@ -29,7 +31,7 @@ def main():
             return 1
     if args.server:
         try:
-            server = GameServer(port=args.port).start()
+            server = GameServer(port=args.port,bot_count=args.bots).start()
         except OSError as exc:
             print(f"Не удалось открыть сервер: {exc}")
             return 1
@@ -44,17 +46,20 @@ def main():
             server.close()
         return 1 if server.error else 0
     try:
-        from arena.ui import App
+        from arena.shooter3d import Shooter3D as App
     except ModuleNotFoundError as exc:
-        if exc.name == "pygame":
+        if exc.name in ("pygame", "panda3d", "direct"):
             print("Запусти python3 bootstrap.py (Windows: py bootstrap.py), чтобы установить Pygame.")
             return 1
         raise
     app = App()
-    app.name = args.name[:18]
+    interface = app.hud
+    interface.name = args.name[:18]
+    interface.bot_count=args.bots
+    if args.freeworld:app.start_freeworld()
     if args.practice or args.host or args.join:
         if args.join:
-            app.address = args.join
+            interface.address = args.join
         app.connect("practice" if args.practice else ("join" if args.join else "host"))
     app.run()
     return 0

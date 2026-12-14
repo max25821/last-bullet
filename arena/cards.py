@@ -1,4 +1,4 @@
-"""Consumable duel, survival, and aimed ranged cards."""
+"""Card definitions plus persistent, server-rolled individual card values."""
 
 from dataclasses import dataclass
 
@@ -7,47 +7,84 @@ from dataclasses import dataclass
 class Card:
     kind: str
     name: str
-    power: int
+    minimum: int
+    maximum: int
     description: str
-    color: tuple[int, int, int]
-    category: str = "duel"
-    weight: int = 10
+    color: tuple[int,int,int]
+    category: str='duel'
+    weight: int=10
 
 
-CARDS = {
-    "attack": Card("attack", "АТАКА", 24, "24 урона в дуэли.\nСначала расходуется броня.", (255, 126, 115), weight=22),
-    "heavy": Card("heavy", "ТЯЖ. УДАР", 38, "38 урона в дуэли.\nРедкая мощная атака.", (255, 159, 96), weight=8),
-    "pierce": Card("pierce", "ПРОБОЙ", 18, "18 урона в дуэли.\nПолностью игнорирует броню.", (245, 183, 110), weight=7),
-    "vampire": Card("vampire", "ВАМПИРИЗМ", 20, "20 урона в дуэли.\nЛечит на половину урона HP.", (216, 143, 233), weight=5),
-    "shield": Card("shield", "ЗАЩИТА", 28, "Добавляет 28 брони.\nПредел брони — 70.", (110, 198, 255), weight=14),
-    "barrier": Card("barrier", "БАРЬЕР", 48, "Добавляет 48 брони.\nПредел брони — 70.", (104, 225, 227), weight=5),
-    "heal": Card("heal", "ЛЕЧЕНИЕ", 26, "+26 HP, максимум 100.\nРаботает и вне дуэли.", (182, 235, 132), "heal", 14),
-    "medkit": Card("medkit", "АПТЕЧКА", 45, "+45 HP, максимум 100.\nРаботает и вне дуэли.", (122, 231, 167), "heal", 5),
-    "adrenaline": Card("adrenaline", "АДРЕНАЛИН", 6, "Бег быстрее на 55% / 6 с.\nПрименяется вне дуэли.", (235, 217, 128), "survival", 4),
-    "pistol": Card("pistol", "ПИСТОЛЕТ", 28, "Один выстрел / 750 px.\nВ дуэли: 28 урона.", (244, 201, 117), "ranged", 8),
-    "shotgun": Card("shotgun", "ДРОБОВИК", 35, "5 дробин по 7 / 340 px.\nВ дуэли: 35 урона.", (249, 164, 118), "ranged", 4),
-    "rifle": Card("rifle", "ВИНТОВКА", 42, "Один выстрел / 1150 px.\nВ дуэли: 42 урона.", (184, 181, 255), "ranged", 2),
-    "grenade": Card("grenade", "ГРАНАТА", 40, "Взрыв через 1 секунду.\nВ дуэли: 40 урона.", (241, 144, 160), "ranged", 3),
+CARDS={
+    'attack':Card('attack','АТАКА',12,32,'Урон в дуэли. Сначала расходуется броня.',(255,126,115),weight=24),
+    'heavy':Card('heavy','ТЯЖ. УДАР',26,48,'Мощный удар в дуэли.',(255,159,96),weight=8),
+    'pierce':Card('pierce','ПРОБОЙ',10,24,'Урон в дуэли, игнорирует броню.',(245,183,110),weight=7),
+    'vampire':Card('vampire','ВАМПИРИЗМ',14,30,'Урон в дуэли. Лечит на половину урона HP.',(216,143,233),weight=5),
+    'shield':Card('shield','ЗАЩИТА',16,38,'Броня в дуэли. Предел — 70.',(110,198,255),weight=16),
+    'barrier':Card('barrier','БАРЬЕР',32,58,'Сильная броня в дуэли. Предел — 70.',(104,225,227),weight=5),
+    'heal':Card('heal','ЛЕЧЕНИЕ',16,34,'Восстанавливает HP, в том числе вне дуэли.',(182,235,132),'heal',16),
+    'medkit':Card('medkit','АПТЕЧКА',30,54,'Восстанавливает HP. Максимум здоровья — 100.',(122,231,167),'heal',5),
+    'adrenaline':Card('adrenaline','АДРЕНАЛИН',4,9,'Секунды ускорения +35%. Только вне дуэли.',(235,217,128),'survival',4),
+    'rifle':Card('rifle','ВИНТОВКА',30,65,'Один патрон. Урон указан на карте. Дальность 50 м.',(184,181,255),'ranged',3),
+    'grenade':Card('grenade','ГРАНАТА',24,55,'Один бросок. Максимальный урон на карте; радиус 2,2 м.',(241,144,160),'ranged',4),
 }
-MAX_HAND = 8
-MAX_SHIELD = 70
-RANGED = frozenset(k for k, card in CARDS.items() if card.category == "ranged")
+CARDS.update({
+    'airstrike':Card('airstrike','АВИАУДАР',34,46,'Выбери точку на карте. Через 1,2 с удар в радиусе 3,5 м.',(255,164,95),'ranged',2),
+    'mine':Card('mine','МИНА',26,38,'Установка под собой. Взводится через секунду; живёт 60 с.',(219,178,102),'survival',5),
+    'thorns':Card('thorns','ШИПАСТАЯ БРОНЯ',26,36,'Броня в дуэли; отражает 15 урона за удар до конца боя.',(147,191,210),weight=5),
+    'cloak':Card('cloak','МАСКИРОВКА',4,6,'Секунды защиты от начала новой дуэли. Урон всё ещё проходит.',(181,189,204),'survival',4),
+    'slime':Card('slime','СЛИЗЬ',8,14,'Проценты замедления в области 3 м на 8 секунд.',(152,214,118),'survival',4),
+    'automatic':Card('automatic','АВТОМАТ',8,12,'Одна очередь из 3 пуль. В дуэли — тройной урон карты.',(242,202,116),'ranged',4),
+    'frag':Card('frag','ОСКОЛОЧНАЯ',26,36,'Взрыв через секунду и 8 осколков по 12 урона. В дуэли — двойной урон.',(232,141,123),'ranged',3),
+    'flamer':Card('flamer','ОГНЕМЁТ',8,12,'8 струй на 8 м; горение 5 HP/с, 2,5 с. В дуэли +5 за следующие 3 своих хода.',(255,135,73),'ranged',3),
+    'poison':Card('poison','ОТРАВЛЕНИЕ',24,34,'Урон сейчас и ещё 5 после следующих 3 своих ходов.',(172,211,95),weight=5),
+    'antidote':Card('antidote','АНТИДОТ',8,14,'Броня, снимает яд и защищает от его повторного эффекта до конца дуэли.',(124,224,199),weight=4),
+    'hook':Card('hook','КРЮК',4,8,'На 12 м: урон и притягивание к дуэли. В дуэли — тройной урон.',(153,204,219),'ranged',4),
+    'radar':Card('radar','РАДАР',3,4,'Секунды подсветки игроков, карт и ящиков в радиусе 20 м.',(139,217,237),'survival',4),
+    'energy':Card('energy','ЭНЕРГЕТИК',10,20,'Восстанавливает указанное число единиц выносливости.',(231,228,118),'survival',5),
+    'turret':Card('turret','ТУРЕЛЬ',8,12,'Установка на 15 с. Пуля каждые 2 с, дальность 14 м. Не атакует дуэлянтов.',(181,180,219),'survival',2),
+    'theft':Card('theft','ВОРОВСТВО',1,1,'Забирает случайную карту соперника. Только в дуэли.',(210,166,225),weight=4),
+    'illusion':Card('illusion','ИЛЛЮЗИЯ',8,12,'Неподвижная приманка на указанное число секунд. Исчезает от одного попадания.',(182,161,237),'survival',3),
+    'fridge':Card('fridge','ХОЛОДИЛЬНИК',5,9,'Проценты замедления в радиусе 3 м на 5 с; оставшихся врагов замораживает на 3 с.',(151,215,255),'survival',3),
+})
+
+MAX_HAND=8
+MAX_SHIELD=70
+RANGED=frozenset(k for k,c in CARDS.items() if c.category=='ranged')
+
+
+def roll_card(kind,rng,identity):
+    definition=CARDS[kind]
+    return dict(id=identity,kind=kind,power=rng.randint(definition.minimum,definition.maximum))
+
+
+def describe(card):
+    definition=CARDS[card['kind']]
+    value=card['power']
+    if card['kind']=='adrenaline':effect=f'{value} с ускорения'
+    elif definition.category=='heal':effect=f'+{value} HP'
+    elif card['kind'] in ('shield','barrier','thorns','antidote'):effect=f'+{value} брони'
+    elif card['kind']=='grenade':effect=f'До {value} урона'
+    elif card['kind'] in ('cloak','radar','illusion'):effect=f'{value} с'
+    elif card['kind'] in ('slime','fridge'):effect=f'Замедление {value}%'
+    elif card['kind']=='energy':effect=f'+{value} выносливости'
+    elif card['kind']=='theft':effect='1 случайная карта'
+    else:effect=f'{value} урона'
+    return effect+'. '+definition.description
 
 
 class Deck:
-    """Cards collected in the arena. Played cards move to the discard pile."""
+    """An inventory of instances: their IDs and values never change on transfer."""
+    def __init__(self,cards=None):
+        self.hand=[dict(card) for card in (cards or [])]
+        self.discard=[]
 
-    def __init__(self):
-        self.hand: list[str] = ["attack", "attack", "shield"]
-        self.discard: list[str] = []
-
-    def add(self, kind):
-        if kind not in CARDS or len(self.hand) >= MAX_HAND:
-            return False
-        self.hand.append(kind)
+    def add(self,card):
+        if card['kind'] not in CARDS or len(self.hand)>=MAX_HAND:return False
+        self.hand.append({key:card[key] for key in ('id','kind','power')})
         return True
 
-    def use(self, slot):
-        kind = self.hand.pop(slot)
-        self.discard.append(kind)
-        return CARDS[kind]
+    def use(self,slot):
+        card=self.hand.pop(slot)
+        self.discard.append(dict(card))
+        return card

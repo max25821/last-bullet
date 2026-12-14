@@ -1,0 +1,14 @@
+{
+  "player": {
+    "path": "characters/player.glb",
+    "height_m": 1.75,
+    "reference_animation": "Idle",
+    "reference_frame": 0,
+    "animations": {
+      "idle": "Idle",
+      "walk": "Walk",
+      "run": "Run",
+      "drive": "Drive"
+    }
+  }
+}

@@ -53,6 +53,22 @@ class NetworkTests(unittest.TestCase):
         until(client.snapshot)
         return client
 
+    def test_lan_container_transfer_is_authoritative(self):
+        host=self.connect('Хост');host.configure_bots(0)
+        until(lambda:host.snapshot()['settings']['bots']==0);host.ready()
+        state=until(lambda:host.snapshot() if host.snapshot()['phase']=='playing' else None,timeout=5)
+        self.assertEqual(state['world_size'],[14400,10800])
+        box=next(c for c in state['chests'] if 'cards' in c and c['cards'])
+        card=dict(box['cards'][0]);before=state['players'][0]['hand_count']
+        host.action('take',box['id'],expected=card['id'])
+        state=until(lambda:host.snapshot() if host.snapshot()['players'][0]['hand_count']==before+1 else None)
+        slot=next(i for i,c in enumerate(state['players'][0]['hand']) if c['id']==card['id'])
+        self.assertEqual(state['players'][0]['hand'][slot],card)
+        host.action('take',box['id'],expected=card['id'])
+        host.action('store',slot,expected=card['id'],container=box['id'])
+        state=until(lambda:host.snapshot() if host.snapshot()['players'][0]['hand_count']==before else None)
+        self.assertTrue(any(c['id']==card['id'] for b in state['chests'] if b['id']==box['id'] for c in b.get('cards',[])))
+
     def test_nine_clients_and_tenth_is_rejected(self):
         for i in range(PLAYER_COUNT):
             self.assertEqual(self.connect(f"Игрок {i}").you, i)
@@ -86,6 +102,39 @@ class NetworkTests(unittest.TestCase):
             sock.sendall(encode(dict(type="hello", protocol=PROTOCOL + 1)))
             self.assertEqual(receive_one(sock)["type"], "error")
         self.assertEqual(self.connect("Хост").you, 0)
+
+    def test_host_bot_settings_are_shared_and_guests_cannot_change_them(self):
+        host,guest=self.connect('Хост'),self.connect('Друг')
+        host.configure_bots(3)
+        until(lambda:guest.snapshot()['settings']['bots']==3)
+        self.assertEqual(guest.snapshot()['participants'],5)
+        guest.configure_bots(0)
+        time.sleep(.12)
+        self.assertEqual(host.snapshot()['settings']['bots'],3)
+        host.configure_bots(8)
+        until(lambda:host.snapshot()['settings']['bots']==7)
+        self.assertEqual(host.snapshot()['participants'],9)
+        host.configure_bots(0)
+        until(lambda:host.snapshot()['participants']==2)
+        host.ready()
+        until(lambda:host.snapshot()['phase']=='playing',timeout=5)
+        self.assertFalse(host.snapshot()['sandbox'])
+        self.assertEqual(sum(p['alive'] for p in host.snapshot()['players']),2)
+        host.configure_bots(6)
+        time.sleep(.12)
+        self.assertEqual(guest.snapshot()['settings']['bots'],0)
+
+    def test_zero_bots_single_client_practice_does_not_finish_on_start(self):
+        host=self.connect('Соло')
+        host.configure_bots(0)
+        until(lambda:host.snapshot()['settings']['bots']==0)
+        host.ready()
+        until(lambda:host.snapshot()['phase']=='playing',timeout=5)
+        time.sleep(.1)
+        state=host.snapshot()
+        self.assertEqual(state['phase'],'playing')
+        self.assertTrue(state['sandbox'])
+        self.assertEqual(sum(p['active'] for p in state['players']),1)
 
     def test_handshake_preserves_large_coalesced_first_state(self):
         # A hotspot can deliver the small welcome and part of the first state

@@ -1,0 +1,26 @@
+3D ANIMALS — CREDITS
+
+Models are licensed under Creative Commons Attribution 4.0.
+License: https://creativecommons.org/licenses/by/4.0/
+
+Changes for this game: repacked buffer accessors for loader
+compatibility; configured scale, orientation and animation playback.
+Original model geometry, textures and animation buffer data are preserved.
+
+dog.glb
+animated low poly dog game ready
+By: creosine (https://sketchfab.com/creosine)
+Source: https://sketchfab.com/3d-models/animated-low-poly-dog-game-ready-178343a2f1ef492ab788afe50cbe252a
+License: CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+cat.glb
+Tuxedo Cat Animated 2.0
+By: DreamNoms (https://sketchfab.com/DreamNoms)
+Source: https://sketchfab.com/3d-models/tuxedo-cat-animated-20-783fcb78b55b4394a212c2b6392e1113
+License: CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+bear.glb
+Bear Walk
+By: LostBoyz2078 (https://sketchfab.com/LostModels2025)
+Source: https://sketchfab.com/3d-models/bear-walk-ac9dd35ccb8b4b71804e2c30715d93db
+License: CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
