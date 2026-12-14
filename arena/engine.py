@@ -303,7 +303,7 @@ class Match(ExpansionRules):
         if not player.alive:
             return False
         duel = self.duels.get(player.duel)
-        if action in ('take','store'):return self.container_action(player,action,slot,expected,container)
+        if action in ('take','store','take_all','store_all'):return self.container_action(player,action,slot,expected,container)
         if action=='jump':
             if duel or player.frozen>0 or not player.grounded:return False
             player.vz=JUMP_SPEED

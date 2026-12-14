@@ -123,10 +123,10 @@ class Shooter3D(Game3D):
         if self.inventory and key in tuple('12345678'):return
         if key=='0' and self.hud.aiming:self.hud.aiming=None;return
         if key=='escape' and self.inventory:
-            self.inventory=False;self.hud.drag=None;self.hud.open_chest=None
+            self.inventory=False;self.hud.reset_inventory_input();self.hud.open_chest=None
             return
         if state and state.get('mode')!='freeworld' and key=='e' and not self.hud.paused and state['players'][state['you']]['duel'] is None:
-            if self.inventory:self.inventory=False;self.hud.drag=None;return
+            if self.inventory:self.inventory=False;self.hud.reset_inventory_input();return
             you=state['players'][state['you']]
             boxes=[c for c in state.get('chests',[]) if 'cards' in c]
             if boxes:
@@ -136,7 +136,7 @@ class Shooter3D(Game3D):
         if key=='r' and self.hud.page=='game':
             return
         if key=='tab' and state and state['phase']=='playing' and state['players'][state['you']]['alive'] and state['players'][state['you']]['duel'] is None:
-            self.inventory=not self.inventory;self.hud.drag=None
+            self.inventory=not self.inventory;self.hud.reset_inventory_input()
             self.fire_held=False
             return
         if roaming and self.hud.client:
@@ -320,7 +320,9 @@ class Shooter3D(Game3D):
             if is_city:self.city.update(state,dt)
             else:self.world.update(state,dt,None)
             you=state['players'][state['you']]
-            if you['duel'] is not None or not you['alive'] or state['phase']!='playing':self.inventory=False;self.hud.drag=None
+            if self.inventory and (you['duel'] is not None or not you['alive'] or state['phase']!='playing'):
+                self.inventory=False
+                self.hud.reset_inventory_input()
             actor=self.world.actors.get(state['you'])
             if actor and you['alive'] and not is_city:
                 eye=actor['root'].getPos(self.render)+Vec3(0,0,1.42)

@@ -2,6 +2,8 @@
 import math
 from .cards import CARDS,MAX_HAND,MAX_SHIELD
 
+CHEST_CAPACITY = 12
+
 EXTRA=frozenset(('airstrike','mine','thorns','cloak','slime','automatic','frag','flamer','poison','antidote','hook','radar','energy','turret','theft','illusion','fridge'))
 WORLD_ONLY=frozenset(('mine','cloak','slime','radar','energy','turret','illusion','fridge'))
 
@@ -38,6 +40,18 @@ class ExpansionRules:
         chest=self.nearby_chest(p,identity)
         if not chest:
             self.notify(p,'Подойди к ящику ближе.');return False
+        if action in ('take_all', 'store_all'):
+            if action == 'take_all':
+                source, destination, capacity = chest['cards'], p.deck.hand, MAX_HAND
+            else:
+                source, destination, capacity = p.deck.hand, chest['cards'], CHEST_CAPACITY
+            count = min(len(source), capacity - len(destination))
+            if count <= 0:
+                return False
+            destination.extend(source[:count])
+            del source[:count]
+            self.notify(p, f'Перенесено карт: {count}')
+            return True
         if action=='take':
             if len(p.deck.hand)>=MAX_HAND:
                 self.notify(p,'Рука заполнена: освободи слот.');return False
@@ -47,7 +61,7 @@ class ExpansionRules:
             self.notify(p,f'Взято: {CARDS[card["kind"]].name} {card["power"]}')
         else:
             if type(slot) is not int or not 0<=slot<len(p.deck.hand):return False
-            if p.deck.hand[slot]['id']!=expected or len(chest['cards'])>=12:return False
+            if p.deck.hand[slot]['id']!=expected or len(chest['cards'])>=CHEST_CAPACITY:return False
             chest['cards'].append(p.deck.hand.pop(slot));self.notify(p,'Карта оставлена в ящике.')
         return True
 
