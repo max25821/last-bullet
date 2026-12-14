@@ -320,8 +320,8 @@ class HUD(App):
             color=RED if self.target_enemy is not None else WHITE
             for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
                 pg.draw.line(self.canvas,color,(720+5*dx,450+5*dy),(720+13*dx,450+13*dy),2)
-            self.panel((1180,868,250,26),(13,24,36,185),None,6)
-            self.text('ЛКМ — ВЫСТРЕЛ    ПКМ — ПРИЦЕЛ',1420,875,11,WHITE,align='right')
+            self.panel((1081,868,349,26),(13,24,36,185),None,6)
+            self.text('ЛКМ — ВЫСТРЕЛ / УДЕРЖИВАТЬ    ПКМ — ПРИЦЕЛ',1420,875,11,WHITE,align='right')
         if self.paused:
             self.buttons=[]
             self.modal('МЕНЮ ПРОГУЛКИ','ПРИМОРСКИЙ РАЙОН','Esc — вернуться к прогулке.')

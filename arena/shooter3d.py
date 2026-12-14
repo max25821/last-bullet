@@ -158,6 +158,7 @@ class Shooter3D(Game3D):
                 state=self.hud.state
                 if state['driving'] is not None:return
                 if state['players'][state['you']]['armed']:
+                    self.fire_held=True
                     angle,pitch=self.aim_angles()
                     self.hud.client.action('city_shoot',angle=angle,pitch=pitch)
                 else:self.hud.hint('Выиграй в блэкджек у торговца, чтобы получить оружие.')
@@ -301,9 +302,11 @@ class Shooter3D(Game3D):
         angle,pitch=self.aim_angles()
         sprint=any(key in self.keys for key in ('shift','lshift','rshift'))
         state=self.hud.state
-        city_aim=bool(self.ads and state and state.get('mode')=='freeworld' and state['players'][state['you']]['armed'])
+        city_armed=bool(state and state.get('mode')=='freeworld' and state['players'][state['you']]['armed'])
+        fire=city_armed and self.fire_held and active and foreground
+        city_aim=city_armed and (self.ads or fire)
         if not city_aim and not self.hud.armed_card() and (dx or dy):angle=math.atan2(dy,dx)
-        self.hud.client.input(dx,dy,angle,fire=False,
+        self.hud.client.input(dx,dy,angle,fire=fire,
                               pitch=pitch,sprint=sprint and active,aim=self.ads and active)
 
     def tick(self,task):
@@ -377,7 +380,7 @@ class Shooter3D(Game3D):
         if self.city:self.city.close()
         self.city=CityWorld(self)
         self.city_client=self.hud.client
-        self.keys.clear();self.inventory=False;self.ads=False
+        self.keys.clear();self.inventory=False;self.ads=self.fire_held=False
         self.hud.heights.clear()
         self.yaw,self.pitch,self.distance=0,8,3.6
         self.camera_target=None;self._collider_layout=None

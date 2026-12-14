@@ -18,7 +18,7 @@ from .discovery import CITY_DISCOVERY_PORT, advertise_city
 from . import VERSION
 
 PORT = 47822
-PROTOCOL = 6
+PROTOCOL = 7
 MAX_FRAME = 262144
 
 

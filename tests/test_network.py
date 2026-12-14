@@ -64,14 +64,16 @@ class CityNetworkTests(unittest.TestCase):
             self.assertEqual(host.snapshot()['blackjack']['result'],'win')
         host.action('blackjack_close')
         until(lambda:host.snapshot()['blackjack'] is None)
-        for health in (66,32,0):
-            host.action('city_shoot',angle=0,pitch=0)
-            until(lambda:guest.snapshot()['players'][1]['health']==health)
-            if health:
-                fired_at=guest.snapshot()['time']
-                until(lambda:guest.snapshot()['time']-fired_at>=.45)
+        host.action('city_shoot',angle=0,pitch=0)
+        until(lambda:guest.snapshot()['players'][1]['health']==66)
+        host.input(angle=0,pitch=0,fire=True)
+        until(lambda:guest.snapshot()['players'][1]['health']==0)
+        host.input(fire=False)
         self.assertGreater(guest.snapshot()['respawn'],0)
         until(lambda:guest.snapshot()['players'][1]['health']==100,timeout=5)
+        shots=[event for event in guest.snapshot()['events'] if event['kind']=='shot' and event['owner']==host.you]
+        self.assertEqual(len(shots),3)
+        self.assertTrue(all(b['time']-a['time']>=.449 for a,b in zip(shots,shots[1:])))
         host.close()
         until(lambda:not guest.snapshot()['players'][0]['active'])
         replacement=join('Новый')

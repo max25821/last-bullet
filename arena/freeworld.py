@@ -136,6 +136,7 @@ class FreeWorld(Match):
             value=data.get(key,0)
             self.players[index].controls[key]=clamp(value,-1,1) if type(value) in (float,int) and math.isfinite(value) else 0
         self.players[index].controls['brake']=data.get('brake') is True
+        self.players[index].controls['fire']=data.get('fire') is True
 
     def action(self,index,action,slot=0,angle=None,expected=None,pitch=None,container=None,target=None):
         p=self.players[index]
@@ -163,11 +164,9 @@ class FreeWorld(Match):
         if driving:return False
         if action=='jump':return super().action(index,action)
         if action=='city_shoot':
-            if index not in self.armed or p.shot_cooldown>0:return False
             if not all(type(value) in (float,int) and -math.tau<=value<=math.tau for value in (angle,pitch)):
                 return False
-            self.shoot(p,'rifle',angle,clamp(pitch,-1.25,1.25),power=34)
-            return True
+            return self.fire_pistol(p,angle,clamp(pitch,-1.25,1.25))
         if action!='talk':return False
         nearby=[n for n in self.pedestrians if math.hypot(n.x-p.x,n.y-p.y)<220]
         if not nearby:
@@ -181,6 +180,13 @@ class FreeWorld(Match):
 
     def reward_weapon(self,index,game):
         if game.result=='win':self.armed.add(index)
+
+    def fire_pistol(self,player,angle,pitch):
+        if player.index not in self.armed or player.shot_cooldown>1e-8:
+            return False
+        player.pitch=pitch
+        self.shoot(player,'rifle',angle,pitch,power=34)
+        return True
 
     def step(self,dt):
         dt=clamp(dt,0,.05);self.time+=dt;self.elapsed+=dt
@@ -215,9 +221,10 @@ class FreeWorld(Match):
             self.step_vertical(p,dt)
             speed=SPRINT_SPEED if p.sprinting else SPEED
             self.move(p,dx/length*speed*dt,dy/length*speed*dt)
-            if p.controls.get('aim') and p.index in self.armed:p.angle=p.controls['angle']
-            elif moving:p.angle=math.atan2(dy,dx)
-        p.pitch=p.controls.get('pitch',0)
+            if p.index in self.armed and (p.controls.get('aim') or p.controls.get('fire')):
+                p.angle,p.pitch=p.controls['angle'],p.controls['pitch']
+                if p.controls.get('fire'):self.fire_pistol(p,p.angle,p.pitch)
+            elif moving and p.shot_cooldown<=0:p.angle=math.atan2(dy,dx)
 
     def step_pedestrians(self,players,dt):
         for n in self.pedestrians:
@@ -250,7 +257,8 @@ class FreeWorld(Match):
         for data,p in zip(state['players'],self.players):
             data.update(armed=p.index in self.armed,driving=self.vehicles.drivers.get(p.index),
                         moving=math.hypot(p.controls.get('dx',0),p.controls.get('dy',0))>.1,
-                        aim=p.controls.get('aim',False))
+                        aim=p.controls.get('aim',False) or p.controls.get('fire',False),
+                        weapon_visible=p.index in self.armed and p.index not in self.blackjack and p.index not in self.vehicles.drivers)
         return state
 
 

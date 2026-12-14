@@ -7,6 +7,7 @@ from .assets3d import AssetLibrary
 from .freeworld import ROAD_X,ROAD_Y
 from .geometry3d import Shapes,mesh
 from .engine import WORLD_W,WORLD_H
+from .pistol3d import CityPistol
 from .ui import PLAYER_COLORS
 from .world3d import SCALE,position,texture_from_surface,update_projectile_models
 from .vehicle3d import VehicleRenderer
@@ -147,6 +148,7 @@ class CityWorld:
         skins=((.77,.55,.4,1),(.5,.32,.22,1),(.92,.73,.56,1))
         shirts=((.24,.55,.61,1),(.78,.36,.31,1),(.82,.72,.4,1),(.48,.4,.64,1),(.4,.57,.4,1))
         skin=skins[index%3];shirt=shirts[index%5];legs=[];arms=[]
+        hand=None
         def oval(parent,pos,scale,color):
             n=self.smooth.copyTo(parent);n.setPos(*pos);n.setScale(*scale);n.setColor(*color);return n
         oval(root,(0,0,1.06),(.23,.15,.34),shirt)
@@ -159,12 +161,16 @@ class CityWorld:
             arm=root.attachNewNode('arm');arm.setPos(side*.245,0,1.27)
             oval(arm,(0,0,-.13),(.065,.07,.19),shirt)
             oval(arm,(0,0,-.36),(.05,.055,.14),skin);arms.append(arm)
+            if is_player and side==1:
+                hand=arm.attachNewNode('right hand')
+                hand.setPos(0,0,-.48)
+                oval(hand,(0,0,-.014),(.048,.048,.062),skin)
             leg=root.attachNewNode('leg');leg.setPos(side*.1,0,.77)
             oval(leg,(0,0,-.3),(.078,.085,.34),(.16,.2,.26,1))
             oval(leg,(0,.045,-.7),(.085,.17,.07),(.18,.17,.17,1));legs.append(leg)
         shadow=self.shapes.add(root,shape='cylinder',pos=(0,0,.01),scale=(.27,.23,.008),color=(.18,.2,.17,.3))
         shadow.setTransparency(TransparencyAttrib.MAlpha)
-        return dict(root=root,model=None,phase=0,arms=arms,legs=legs)
+        return dict(root=root,model=None,phase=0,arms=arms,legs=legs,hand=hand)
 
     def update(self,state,dt):
         if self.layout is None:self.build(state)
@@ -172,6 +178,7 @@ class CityWorld:
         self.dealer['label'].show() if state['dealer']['near'] else self.dealer['label'].hide()
         self.vehicles.update(state,dt)
         update_projectile_models(self.shapes,self.root,self.shots,state['projectiles'])
+        fired={event['owner']:event for event in state['events'] if event['kind']=='shot'}
         people=[(('player',p['index']),p) for p in state['players'] if p['alive']]
         people.extend((('npc',p['index']),p) for p in state['npcs'])
         present={key for key,_ in people}
@@ -204,14 +211,11 @@ class CityWorld:
                 root.setH(vehicle.getH(self.base.render))
                 for leg in actor['legs']:leg.setP(-75)
                 for arm in actor['arms']:arm.setP(65)
-            if p.get('armed') and 'weapon' not in actor:
-                weapon=root.attachNewNode('city weapon')
-                weapon.setPos(.27,.18,.96)
-                self.shapes.add(weapon,pos=(0,.06,.02),scale=(.065,.24,.065),color=(.16,.19,.23,1))
-                self.shapes.add(weapon,pos=(0,0,-.035),scale=(.06,.07,.11),color=(.12,.14,.18,1))
-                actor['weapon']=weapon
-            if 'weapon' in actor:
-                actor['weapon'].show() if driving is None and p.get('armed') else actor['weapon'].hide()
+            if is_player and p['armed'] and 'pistol' not in actor:
+                actor['pistol']=CityPistol(self.shapes,actor)
+            if 'pistol' in actor:
+                actor['pistol'].update(actor,p['weapon_visible'] and distance<65,p['aim'],p['pitch'],
+                                       fired.get(p['index']),state['time'],dt)
         wanted={a['index'] for a in state.get('animals',[])}
         for key,model in self.animals.items():
             if model and key not in wanted:model.root.hide()
