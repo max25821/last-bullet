@@ -3,6 +3,9 @@ import math
 from .cards import CARDS,MAX_HAND,MAX_SHIELD
 
 CHEST_CAPACITY = 12
+FIRST_AIRDROP_LANDING = 30
+AIRDROP_INTERVAL = 60
+AIRDROP_DESCENT = 8
 
 EXTRA=frozenset(('airstrike','mine','thorns','cloak','slime','automatic','frag','flamer','poison','antidote','hook','radar','energy','turret','theft','illusion','fridge'))
 WORLD_ONLY=frozenset(('mine','cloak','slime','radar','energy','turret','illusion','fridge'))
@@ -14,6 +17,7 @@ class ExpansionRules:
 
     def build_chests(self):
         self.chests=[]
+        self.next_landing = FIRST_AIRDROP_LANDING
         # A nearby starter cache, then caches spread over the larger arena.
         spots=[]
         for p in self.players:
@@ -23,12 +27,42 @@ class ExpansionRules:
         spots += [self.free_point(150) for _ in range(27)]
         for x,y in spots:
             if self.blocked(x,y,65):x,y=self.free_point(150)
-            self.serial+=1;identity=self.serial
-            cards=[self.new_card(self.rng.choices(list(CARDS),[c.weight for c in CARDS.values()])[0]) for _ in range(self.rng.randint(3,5))]
-            self.chests.append(dict(id=identity,x=x,y=y,cards=cards))
+            self.add_chest(x, y, 1, 3)
 
-    def nearby_chest(self,player,identity=None):
+    def add_chest(self, x, y, minimum, maximum, **details):
+        self.serial += 1
+        chest = dict(id=self.serial, x=x, y=y, **details)
+        kinds = self.rng.choices(list(CARDS), weights=[c.weight for c in CARDS.values()],
+                                 k=self.rng.randint(minimum, maximum))
+        chest['cards'] = [self.new_card(kind) for kind in kinds]
+        self.chests.append(chest)
+
+    def update_airdrops(self):
+        if self.elapsed < self.next_landing - AIRDROP_DESCENT:
+            return
+        landing = self.next_landing
+        self.next_landing += AIRDROP_INTERVAL
+        radius = self.zone_radius_at(landing)
+        # Leave room between the landing point and the future zone boundary.
+        inner_radius = radius - min(200, radius * 0.25)
+        for _ in range(100):
+            angle = self.rng.random() * math.tau
+            distance = inner_radius * math.sqrt(self.rng.random())
+            x = self.zone['x'] + distance * math.cos(angle)
+            y = self.zone['y'] + distance * math.sin(angle)
+            if self.blocked(x, y, 65):
+                continue
+            if any(math.hypot(x-c['x'], y-c['y']) < 110 for c in self.chests):
+                continue
+            self.add_chest(x, y, 3, 5, lands_at=landing)
+            number = 1 + (landing - FIRST_AIRDROP_LANDING) // AIRDROP_INTERVAL
+            self.announce(f'Аирдроп №{number}: ищи оранжевый ромб на мини-карте.')
+            return
+
+    def nearby_chest(self,player,identity=None, *, stocked_only=False):
         choices=[c for c in self.chests if (identity is None or c['id']==identity)
+                 and c.get('lands_at', 0) <= self.elapsed
+                 and (not stocked_only or c['cards'])
                  and player.z<40 and math.hypot(c['x']-player.x,c['y']-player.y)<240
                  and self.line_clear(player.x,player.y,c['x'],c['y'])]
         return min(choices,key=lambda c:math.hypot(c['x']-player.x,c['y']-player.y)) if choices else None
