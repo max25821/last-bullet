@@ -10,7 +10,7 @@ import math
 import random
 import heapq
 
-from .expansion import ExpansionRules,EXTRA
+from .expansion import ExpansionRules,EXTRA,FIRST_AIRDROP_LANDING
 from .cards import CARDS, MAX_HAND, MAX_SHIELD, RANGED, Deck,roll_card
 
 WORLD_W, WORLD_H = 9600, 7200
@@ -626,6 +626,13 @@ class Match(ExpansionRules):
             if not self.blocked3d(player.x+dx/steps,player.y,player.z):player.x+=dx/steps
             if not self.blocked3d(player.x,player.y+dy/steps,player.z):player.y+=dy/steps
 
+    def zone_progress_at(self, elapsed):
+        return clamp((elapsed - ZONE_DELAY) / ZONE_DURATION, 0, 1) if self.competitive else 0
+
+    def zone_radius_at(self, elapsed):
+        progress = self.zone_progress_at(elapsed)
+        return self.zone['initial'] * (1 - progress) + 45 * progress
+
     def step(self, dt):
         dt = clamp(dt, 0, .05)
         self.time += dt
@@ -638,8 +645,8 @@ class Match(ExpansionRules):
         if self.phase != "playing":
             return
         self.elapsed += dt
-        progress=clamp((self.elapsed-ZONE_DELAY)/ZONE_DURATION,0,1) if self.competitive else 0
-        self.zone["radius"] = self.zone["initial"] * (1 - progress) + 45 * progress
+        self.zone["radius"] = self.zone_radius_at(self.elapsed)
+        self.update_airdrops()
         for player in self.players:
             player.cooldown = max(0, player.cooldown - dt)
             player.notice_time = max(0, player.notice_time - dt)
@@ -669,7 +676,7 @@ class Match(ExpansionRules):
             player.pitch=player.controls.get('pitch',0)
             distance = math.hypot(player.x - self.zone["x"], player.y - self.zone["y"])
             if distance > self.zone["radius"]:
-                player.health = max(0, player.health - (5 + 7 * progress) * dt)
+                player.health = max(0, player.health - (5 + 7 * self.zone_progress_at(self.elapsed)) * dt)
         self.step_expansion(dt)
         self.step_projectiles(dt)
         self.resolve_deaths()
@@ -682,12 +689,14 @@ class Match(ExpansionRules):
                 self.auto_turn(duel)
         free = [p for p in self.players if p.alive and p.duel is None]
         for player in free:
+            if player.bot:
+                chest=self.nearby_chest(player, stocked_only=True)
+                if chest:
+                    Bot.loot_chest(player.deck, chest['cards'])
+                    if 'lands_at' in chest:
+                        chest.setdefault('inspected_by', set()).add(player.index)
             if len(player.deck.hand) >= MAX_HAND:
                 continue
-            if player.bot:
-                chest=self.nearby_chest(player)
-                if chest:
-                    while chest['cards'] and len(player.deck.hand)<MAX_HAND:player.deck.add(chest['cards'].pop())
             for loot in list(self.loot):
                 if len(player.deck.hand) >= MAX_HAND:
                     break
@@ -733,6 +742,8 @@ class Match(ExpansionRules):
         chests=[]
         for c in self.chests:
             public_chest={k:c[k] for k in ('id','x','y')};public_chest['count']=len(c['cards'])
+            if 'lands_at' in c:
+                public_chest['lands_at'] = c['lands_at']
             if self.nearby_chest(viewer_player,c['id']):public_chest['cards']=[dict(card) for card in c['cards']]
             chests.append(public_chest)
         return dict(type="state", world_size=[self.width,self.height],chests=chests,fields=[dict(f) for f in self.fields],you=viewer, phase=self.phase, time=self.time,
@@ -748,12 +759,61 @@ class Match(ExpansionRules):
 class Bot:
     """Simple looting, zone avoidance, grid navigation and card play."""
 
+    @staticmethod
+    def loot_chest(deck, cards):
+        while cards and len(deck.hand) < MAX_HAND:
+            deck.add(cards.pop())
+        if not cards:
+            return
+
+        # Compare like effects. Seconds of cloak and points of damage have
+        # different uses, even if one card displays a larger number.
+        groups = {'medkit': 'heal', 'heavy': 'attack', 'barrier': 'shield'}
+        for i, offered in enumerate(cards):
+            kind = offered['kind']
+            if kind == 'radar':
+                continue  # Bot navigation already knows the loot and player positions.
+            group = groups.get(kind, kind)
+            weakest = None
+            for slot, held in enumerate(deck.hand):
+                if held['kind'] == 'radar':
+                    weakest = slot
+                    break
+                if groups.get(held['kind'], held['kind']) != group:
+                    continue
+                if held['power'] < offered['power'] and (
+                        weakest is None or held['power'] < deck.hand[weakest]['power']):
+                    weakest = slot
+            if weakest is not None:
+                deck.hand[weakest], cards[i] = offered, deck.hand[weakest]
+
     def __init__(self, index, seed=None):
         self.index = index
         self.rng = random.Random(seed)
         self.path = []
         self.path_timer = self.card_timer = 0
         self.jump_timer=self.rng.uniform(3,7)
+        self.airdrop_target = None
+
+    def nearby_airdrop(self, match, bot):
+        # Drops are appended in landing order, a minute apart.
+        if not match.chests:
+            return None
+        drop = match.chests[-1]
+        if ('lands_at' not in drop or match.elapsed > drop['lands_at'] + 10
+                or not drop['cards'] or self.index in drop.get('inspected_by', ())):
+            return None
+        if self.airdrop_target == drop['id']:
+            return drop
+        start, goal = (bot.x, bot.y), (drop['x'], drop['y'])
+        budget = 6 * SPRINT_SPEED
+        if self.path_timer > 0 or math.dist(start, goal) > budget:
+            return None
+        route = self.route(match, start, goal)
+        points = [start, *route, goal]
+        if sum(math.dist(a, b) for a, b in zip(points, points[1:])) <= budget:
+            return drop
+        return None
 
     @staticmethod
     def route(match, start, goal):
@@ -819,15 +879,24 @@ class Bot:
                 useful=((kind=='energy' and bot.stamina<45) or (kind=='cloak' and danger)
                         or (kind in ('mine','slime','turret','fridge','illusion') and nearest is not None and distance<1000))
                 if useful and match.action(self.index,'card',slot):self.card_timer=1.5;break
-        available=[c for c in match.loot+ [c for c in match.chests if c['cards']] if math.hypot(c['x']-zone['x'],c['y']-zone['y'])<zone['radius']-30]
+        available=[c for c in match.loot+ [c for c in match.chests if c['cards'] and self.index not in c.get('inspected_by', ())] if math.hypot(c['x']-zone['x'],c['y']-zone['y'])<zone['radius']-30]
+        hunting = match.elapsed >= FIRST_AIRDROP_LANDING
+        self.path_timer-=dt
+        drop = self.nearby_airdrop(match, bot) if not danger and distance >= 700 else None
+        drop_id = drop['id'] if drop else None
+        if drop_id != self.airdrop_target:
+            self.path_timer = 0
+        self.airdrop_target = drop_id
         if danger:target=(zone['x'],zone['y'])
-        elif nearest and (len(bot.deck.hand)>=5 or distance<700 or not available):target=(nearest.x,nearest.y)
+        elif drop:target=(drop['x'],drop['y'])
+        elif nearest and (distance < 700 or (hunting and (len(bot.deck.hand) >= 5 or not available))):
+            target=(nearest.x,nearest.y)
         elif available and len(bot.deck.hand)<MAX_HAND:
             item=min(available,key=lambda c:math.hypot(c['x']-bot.x,c['y']-bot.y))
             target=(item['x'],item['y'])
+        elif not hunting:target=(bot.x,bot.y)
         elif nearest:target=(nearest.x,nearest.y)
         else:target=(zone['x'],zone['y'])
-        self.path_timer-=dt
         if self.path_timer<=0:
             self.path=self.route(match,(bot.x,bot.y),target);self.path_timer=.8
         while self.path and math.hypot(bot.x-self.path[0][0],bot.y-self.path[0][1])<16:self.path.pop(0)

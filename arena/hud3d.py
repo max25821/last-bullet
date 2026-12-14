@@ -150,7 +150,11 @@ class HUD(App):
             if p['alive'] and (p['index']==state['you'] or math.hypot(p['x']-you['x'],p['y']-you['y'])<(2000 if you.get('radar',0)>0 else 650)):
                 pg.draw.circle(self.canvas,PLAYER_COLORS[p['index']],(round(origin[0]+p['x']*scale),round(origin[1]+p['y']*scale)),3 if p['index']==state['you'] else 2)
         for box in state.get('chests',[]):
-            if box['count'] and (you.get('radar',0)>0 or math.hypot(box['x']-you['x'],box['y']-you['y'])<650):
+            if 'lands_at' in box and box['count']:
+                x = round(origin[0] + box['x'] * scale)
+                y = round(origin[1] + box['y'] * scale)
+                pg.draw.polygon(self.canvas,(255,145,55),[(x,y-5),(x+5,y),(x,y+5),(x-5,y)])
+            elif box['count'] and (you.get('radar',0)>0 or math.hypot(box['x']-you['x'],box['y']-you['y'])<650):
                 pg.draw.rect(self.canvas,(232,190,102),(origin[0]+box['x']*scale-2,origin[1]+box['y']*scale-2,4,4))
         if you.get('radar',0)>0:
             for item in state['loot']:

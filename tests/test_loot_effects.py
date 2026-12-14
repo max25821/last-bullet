@@ -1,6 +1,6 @@
 import math
 import unittest
-from arena.engine import Match
+from arena.engine import Bot, Match
 from arena.cards import Deck,MAX_HAND
 
 
@@ -119,6 +119,82 @@ class ChestRules(RulesFixture,unittest.TestCase):
     def test_contents_private_outside_reach(self):
         self.assertIn('cards',self.m.snapshot(0)['chests'][0]);self.a.x=5000
         self.assertNotIn('cards',self.m.snapshot(0)['chests'][0])
+
+    def test_bot_prioritizes_drop_until_interrupted_or_inspected(self):
+        ai = Bot(self.a.index, 91)
+        self.a.bot = True
+        self.a.deck = Deck([self.m.new_card('attack') for _ in range(MAX_HAND)])
+        self.box.update(lands_at=30)
+        self.m.elapsed = 22
+        self.b.y = 4000
+        ai.step(self.m, .05)
+        self.assertEqual(ai.airdrop_target, self.box['id'])
+        self.b.y = 1450
+        ai.step(self.m, .05)
+        self.assertIsNone(ai.airdrop_target)
+        self.b.y = 4000
+        self.m.elapsed = 30
+        self.m.step(.05)
+        self.assertIn(self.a.index, self.box['inspected_by'])
+        ai.path_timer = 0
+        ai.step(self.m, .05)
+        self.assertIsNone(ai.airdrop_target)
+        self.box['inspected_by'].clear()
+        self.m.elapsed = 41
+        ai.path_timer = 0
+        self.assertIsNone(ai.nearby_airdrop(self.m, self.a))
+
+    def test_full_bot_hand_exchanges_only_useful_upgrades_after_landing(self):
+        self.a.bot = True
+        hand = [self.m.new_card('cloak') for _ in range(MAX_HAND)]
+        weak = self.m.new_card('attack')
+        radar = self.m.new_card('radar')
+        hand[:2] = [radar, weak]
+        self.a.deck.hand = hand[:]
+        strong = self.m.new_card('heavy')
+        strong['power'] = 48
+        equal = dict(self.m.new_card('heavy'), power=48)
+        heal = self.m.new_card('heal')
+        self.box.update(cards=[heal, strong, equal], lands_at=10)
+        self.m.step(.05)
+        self.assertEqual(self.a.deck.hand, hand)
+        self.m.elapsed = 10
+        self.m.step(.05)
+        self.assertEqual(self.a.deck.hand, [heal, strong] + hand[2:])
+        self.assertEqual(self.box['cards'], [radar, weak, equal])
+        self.m.step(.05)
+        self.assertEqual(self.box['cards'], [radar, weak, equal])
+
+    def test_airdrop_descent_looting_and_rematch(self):
+        self.m.build_chests()
+        self.assertTrue(all(1 <= len(c['cards']) <= 3 for c in self.m.chests))
+        count = len(self.m.chests)
+        self.m.elapsed = 21
+        self.m.step(.05)
+        self.assertEqual(len(self.m.chests), count)
+        self.m.elapsed = 22
+        self.m.step(.05)
+        drop = self.m.chests[-1]
+        self.assertEqual(drop['lands_at'], 30)
+        self.assertTrue(3 <= len(drop['cards']) <= 5)
+        self.assertLess(math.hypot(drop['x']-self.m.zone['x'], drop['y']-self.m.zone['y']),
+                        self.m.zone_radius_at(30))
+        self.assertFalse(self.m.blocked(drop['x'], drop['y'], 65))
+        self.a.x, self.a.y = drop['x'], drop['y']
+        self.a.deck.hand = []
+        self.assertNotIn('cards', self.m.snapshot(0)['chests'][-1])
+        self.assertFalse(self.m.action(0, 'take_all', container=drop['id']))
+        self.m.elapsed = 30
+        cards = drop['cards'][:]
+        self.assertTrue(self.m.action(0, 'take_all', container=drop['id']))
+        self.assertEqual(self.a.deck.hand, cards)
+        self.m.elapsed = 82
+        self.m.step(.05)
+        self.assertEqual(self.m.chests[-1]['lands_at'], 90)
+        self.m.phase = 'game_over'
+        self.m.start()
+        self.assertEqual(self.m.next_landing, 30)
+        self.assertFalse(any('lands_at' in c for c in self.m.chests))
 
     def test_bulk_transfers_preserve_order_and_stop_at_capacity(self):
         cards = [self.m.new_card('attack') for _ in range(14)]

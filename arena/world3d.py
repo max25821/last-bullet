@@ -9,6 +9,7 @@ from panda3d.core import (CardMaker, LineSegs, NodePath, Texture, TextureStage,
                          TransparencyAttrib)
 
 from .cards import CARDS
+from .expansion import AIRDROP_DESCENT
 from .engine import WORLD_H,WORLD_W,wall_height
 from .geometry3d import Shapes
 from .ui import PLAYER_COLORS
@@ -349,8 +350,30 @@ class World:
                 lid=root.attachNewNode('lid');lid.setPos(0,-.35,.61)
                 self.shapes.add(lid,pos=(0,.35,.035),scale=(1.0,.74,.07),color=(.72,.51,.20,1))
                 self.shapes.add(root,pos=(0,.36,.4),scale=(.15,.02,.16),color=(.95,.81,.37,1))
-                self.chests[c['id']]=dict(root=root,lid=lid)
-            a=self.chests[c['id']];a['root'].setPos(*position(c['x'],c['y']));a['lid'].setP(-48 if not c['count'] else 0)
+                chute = None
+                if 'lands_at' in c:
+                    root.setScale(1.5)
+                    lid.setColorScale(1, .6, .35, 1)
+                    chute = root.attachNewNode('parachute')
+                    self.shapes.add(chute, shape='sphere', pos=(0,0,2.4),
+                                    scale=(1.35,1.35,.42), color=(1,.25,.06,1))
+                    cords = LineSegs()
+                    cords.setColor(.92,.9,.8,1)
+                    for x in (-1, 1):
+                        for y in (-1, 1):
+                            cords.moveTo(.43*x,.31*y,.65)
+                            cords.drawTo(.9*x,.9*y,2.34)
+                    chute.attachNewNode(cords.create())
+                else:
+                    root.setScale(.7)
+                self.chests[c['id']]=dict(root=root,lid=lid,chute=chute)
+            a = self.chests[c['id']]
+            remaining = max(0, c.get('lands_at', 0) - state['elapsed'])
+            a['root'].setPos(*position(c['x'], c['y'], 18 * remaining / AIRDROP_DESCENT))
+            if a['chute'] and remaining == 0:
+                a['chute'].removeNode()
+                a['chute'] = None
+            a['lid'].setP(-48 if not c['count'] else 0)
         wanted={f['id'] for f in state.get('fields',[])}
         for key in list(self.fields):
             if key not in wanted:self.fields.pop(key).removeNode()
