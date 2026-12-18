@@ -12,7 +12,8 @@ import pygame as pg
 from .cards import CARDS,MAX_HAND,RANGED,describe
 from .expansion import CHEST_CAPACITY
 from .ui import App, BG, HEIGHT, LIME, LINE, MUTED, RED, VIEW, WHITE, WIDTH,PLAYER_COLORS
-from .engine import WORLD_W,WORLD_H
+from .engine import MAX_BOTS,WORLD_W,WORLD_H
+from . import terrain
 
 
 class HUD(App):
@@ -144,8 +145,17 @@ class HUD(App):
         clip=self.canvas.get_clip();self.canvas.set_clip(mini.inflate(-6,-6))
         zone=state['zone']
         pg.draw.circle(self.canvas,(236,157,195),(round(origin[0]+zone['x']*scale),round(origin[1]+zone['y']*scale)),round(zone['radius']*scale),1)
-        for x,y,w,h in state['walls']:
-            pg.draw.rect(self.canvas,(77,103,105),(origin[0]+x*scale,origin[1]+y*scale,max(1,w*scale),max(1,h*scale)))
+        if state.get('arena_layout') == terrain.LAYOUT:
+            for x,y,w,h in terrain.ROADS:
+                pg.draw.rect(self.canvas,(105,97,80),(origin[0]+x*scale,origin[1]+y*scale,w*scale,h*scale))
+            for tile in terrain.RIVER_TILES:
+                pg.draw.polygon(self.canvas,(47,121,152),[(origin[0]+x*scale,origin[1]+y*scale) for x,y in tile])
+            for x,y,w,h in terrain.BRIDGES:
+                pg.draw.rect(self.canvas,(204,152,91),(origin[0]+x*scale,origin[1]+y*scale,w*scale,h*scale))
+        heights = state.get('wall_heights', ())
+        for i,(x,y,w,h) in enumerate(state['walls']):
+            color = (182,158,88) if heights and heights[i]<280 else (77,103,105)
+            pg.draw.rect(self.canvas,color,(origin[0]+x*scale,origin[1]+y*scale,max(1,w*scale),max(1,h*scale)))
         for p in state['players']:
             if p['alive'] and (p['index']==state['you'] or math.hypot(p['x']-you['x'],p['y']-you['y'])<(2000 if you.get('radar',0)>0 else 650)):
                 pg.draw.circle(self.canvas,PLAYER_COLORS[p['index']],(round(origin[0]+p['x']*scale),round(origin[1]+p['y']*scale)),3 if p['index']==state['you'] else 2)
@@ -210,7 +220,7 @@ class HUD(App):
         if state['phase']=='game_over':
             self.buttons=[]
             self.modal('ТЫ ПОБЕДИЛ!' if state['winner']==state['you'] else 'МАТЧ ЗАВЕРШЁН','ПОСЛЕДНИЙ ВЫЖИВШИЙ',state['result'],result=True)
-            settings=state.get('settings',{'bots':0,'bot_limit':8})
+            settings=state.get('settings',{'bots':0,'bot_limit':MAX_BOTS})
             self.text(f'БОТОВ В СЛЕДУЮЩЕМ МАТЧЕ: {settings["bots"]}',478,469,12,LIME,True)
             self.button((814,460,50,30),'−','room_bots_minus',enabled=state['you']==0 and settings['bots']>0,size=18)
             self.button((882,460,50,30),'+','room_bots_plus',enabled=state['you']==0 and settings['bots']<settings['bot_limit'],size=18)
@@ -395,7 +405,10 @@ class HUD(App):
         self.text('ИНВЕНТАРЬ · TAB / ESC — ЗАКРЫТЬ',710,181,21,LIME,True,'center')
         self.text('Двойной щелчок — переложить карту. Можно перетащить её мышью. В красную область — выбросить.',710,214,12,WHITE,align='center')
         chest=next((c for c in self.state.get('chests',[]) if c['id']==self.open_chest and 'cards' in c),None)
-        self.text('ЯЩИК' if chest else 'ЯЩИК НЕ ОТКРЫТ · ПОДОЙДИ И НАЖМИ E',266,240,11,LIME,True)
+        title = 'ЯЩИК НЕ ОТКРЫТ · ПОДОЙДИ И НАЖМИ E'
+        if chest:
+            title = 'БОЛЬШОЙ СУНДУК' if chest.get('kind') == 'large' else 'ЯЩИК'
+        self.text(title,266,240,11,LIME,True)
         self.text(f'ТВОЯ РУКА  {len(you["hand"])}/8',736,240,12,LIME,True)
         self.transfer_buttons = []
         if chest:

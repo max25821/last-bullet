@@ -74,6 +74,24 @@ class TPSTests(unittest.TestCase):
         self.assertLess(camera.z,2.2)
         self.assertLess((camera-Point3(0,0,1.42)).length(),4)
 
+    def test_new_connection_reusing_a_chest_id_builds_the_rooftop_model(self):
+        world = self.app.world
+        chest = dict(id=19, x=400, y=3500, count=2)
+        state = dict(self.app.hud.state, chests=[chest])
+        world.update_expansion(state)
+        small = world.chests[19]['root']
+        self.app.hud.connection_token += 1
+        chest.update(kind='large', z=320, count=6)
+        world.update_expansion(state)
+        large = world.chests[19]['root']
+        self.assertTrue(small.isEmpty())
+        self.assertAlmostEqual(large.getSx(), 2)
+        self.assertAlmostEqual(large.getZ(), 3.2, places=5)
+        chest['count'] = 0
+        world.update_expansion(state)
+        self.assertEqual(world.chests[19]['root'], large)
+        self.assertLess(world.chests[19]['lid'].getP(), 0)
+
     def test_mouse_look_changes_yaw_and_limits_pitch(self):
         self.app.look_delta(100,100)
         self.assertAlmostEqual(self.app.yaw,347)

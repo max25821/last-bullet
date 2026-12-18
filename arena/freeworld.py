@@ -65,6 +65,7 @@ class Pedestrian:
 
 
 class FreeWorld(Match):
+    capacity = 9
     width,height=WORLD_W,WORLD_H
     def __init__(self,seed=None,npc_count=PEDESTRIAN_COUNT,*,online=False):
         super().__init__(seed)

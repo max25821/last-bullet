@@ -1,8 +1,9 @@
 import math
 import unittest
 
+from arena import terrain
 from arena.cards import CARDS, RANGED, MAX_HAND, MAX_SHIELD, Deck
-from arena.engine import Match, Bot, PLAYER_COUNT, WORLD_W, WORLD_H, BODY_HEIGHT, wall_height
+from arena.engine import Match, Bot, PLAYER_COUNT, WORLD_W, WORLD_H, BODY_HEIGHT
 
 
 class CardRules(unittest.TestCase):
@@ -198,15 +199,38 @@ class CardRules(unittest.TestCase):
 
 
 class PopulationAndMap(unittest.TestCase):
-    def test_population_counts_zero_to_eight(self):
+    def test_rounds_deal_distinct_spawn_points_from_the_whole_map(self):
+        match = Match(19)
+        spawn_points = {(p.x, p.y) for p in match.players}
+        match.configure_population({0, 7}, 11)
+        match.start()
+        first = {p.index: (p.x, p.y) for p in match.players}
+        self.assertEqual(set(first.values()), spawn_points)
+        self.assertEqual(len(spawn_points), 13)
+
+        host_starts = {first[0]}
+        occupied = set()
+        for _ in range(5):
+            match.phase = 'game_over'
+            match.configure_population({0, 7}, 1)
+            match.start()
+            positions = {(p.x, p.y) for p in match.players if p.active}
+            self.assertEqual(len(positions), 3)
+            self.assertTrue(positions <= spawn_points)
+            occupied.update(positions)
+            host_starts.add((match.players[0].x, match.players[0].y))
+        self.assertGreater(len(occupied), 3)
+        self.assertGreater(len(host_starts), 1)
+
+    def test_population_counts_zero_to_twelve(self):
         m=Match(19)
-        for n in range(9):
+        for n in range(13):
             self.assertTrue(m.configure_population({0},n))
             self.assertEqual(sum(p.active for p in m.players),n+1)
             self.assertEqual(sum(p.active and p.bot for p in m.players),n)
-        m.configure_population({0,1,2},8)
-        self.assertEqual(sum(p.active for p in m.players),9)
-        self.assertEqual(sum(p.active and p.bot for p in m.players),6)
+        m.configure_population({0,1,2},12)
+        self.assertEqual(sum(p.active for p in m.players),13)
+        self.assertEqual(sum(p.active and p.bot for p in m.players),10)
 
     def test_zero_bot_training_is_exploration(self):
         m=Match(7);m.configure_population({0},0);m.start();m.phase='playing'
@@ -228,12 +252,23 @@ class PopulationAndMap(unittest.TestCase):
         self.assertEqual((WORLD_W,WORLD_H),(9600,7200))
         self.assertEqual(a.walls,b.walls);self.assertEqual(a.loot,b.loot)
         self.assertNotEqual(a.walls,Match(20).walls)
-        self.assertEqual((a.width,a.height),(14400,10800))
-        self.assertEqual(len(a.walls),230)
-        self.assertTrue(all(wall_height(i)>BODY_HEIGHT for i in range(len(a.walls))))
+        self.assertEqual((a.width,a.height),(16400,10800))
+        houses = [r for r in a.walls if r not in a.platform_tops]
+        self.assertTrue(houses)
+        for x,y,w,h in houses:
+            self.assertTrue(90 <= x and x+w <= a.width-90 and 90 <= y and y+h <= a.height-90)
+            self.assertFalse(any(x < rx+rw and rx < x+w and y < ry+rh and ry < y+h
+                                 for rx,ry,rw,rh in terrain.ROADS))
+        for x in (810,15900):
+            self.assertFalse(a.blocked(x,5400))
+            self.assertIn((x//80,5400//80),a.nav_nodes)
+        self.assertTrue(all(a.wall_top(i)>BODY_HEIGHT for i,r in enumerate(a.walls) if r not in a.platform_tops))
         self.assertLessEqual(len(a.loot),72)
         self.assertLess(len(a.loot)/(WORLD_W*WORLD_H),(137/(6400*4800))/3)
-        self.assertTrue(all(not a.blocked(p.x,p.y) for p in a.players))
+        self.assertEqual({(p.x,p.y) for p in a.players},set(terrain.STARTS))
+        self.assertEqual(len(set(terrain.STARTS)),13)
+        for p in a.players:
+            self.assertFalse(a.blocked(p.x,p.y,110) or terrain.in_water(p.x,p.y) or terrain.on_open_ramp(p.x,p.y))
         self.assertFalse(a.blocked(a.zone['x'],a.zone['y'],45))
 
     def test_all_bot_match_finishes_and_rematch_resets(self):

@@ -121,7 +121,7 @@ class NetworkTests(unittest.TestCase):
         host=self.connect('Хост');host.configure_bots(0)
         until(lambda:host.snapshot()['settings']['bots']==0);host.ready()
         state=until(lambda:host.snapshot() if host.snapshot()['phase']=='playing' else None,timeout=5)
-        self.assertEqual(state['world_size'],[14400,10800])
+        self.assertEqual(state['world_size'],[16400,10800])
         box=next(c for c in state['chests'] if 'cards' in c and c['cards'])
         card=dict(box['cards'][0]);before=state['players'][0]['hand_count']
         host.action('take',box['id'],expected=card['id'])
@@ -133,7 +133,7 @@ class NetworkTests(unittest.TestCase):
         state=until(lambda:host.snapshot() if host.snapshot()['players'][0]['hand_count']==before else None)
         self.assertTrue(any(c['id']==card['id'] for b in state['chests'] if b['id']==box['id'] for c in b.get('cards',[])))
 
-    def test_nine_clients_and_tenth_is_rejected(self):
+    def test_thirteen_clients_and_fourteenth_is_rejected(self):
         for i in range(PLAYER_COUNT):
             self.assertEqual(self.connect(f"Игрок {i}").you, i)
         until(lambda: self.clients[0].snapshot()["connected"] == PLAYER_COUNT)
@@ -175,9 +175,9 @@ class NetworkTests(unittest.TestCase):
         guest.configure_bots(0)
         time.sleep(.12)
         self.assertEqual(host.snapshot()['settings']['bots'],3)
-        host.configure_bots(8)
-        until(lambda:host.snapshot()['settings']['bots']==7)
-        self.assertEqual(host.snapshot()['participants'],9)
+        host.configure_bots(12)
+        until(lambda:host.snapshot()['settings']['bots']==11)
+        self.assertEqual(host.snapshot()['participants'],13)
         host.configure_bots(0)
         until(lambda:host.snapshot()['participants']==2)
         host.ready()
