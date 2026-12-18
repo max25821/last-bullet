@@ -93,6 +93,8 @@ class Duel:
     turn: int
     timer: float = TURN_SECONDS
     log: list[str] = field(default_factory=list)
+    opening: bool = True
+    parrying: set[int] = field(default_factory=set)
 
 
 class Match(ExpansionRules):
@@ -459,13 +461,19 @@ class Match(ExpansionRules):
         elif kind in ("shield", "barrier"):
             player.shield = min(MAX_SHIELD, player.shield + power)
             description = f"{player.name}: защита +{power}"
+        elif kind == 'parry':
+            duel.parrying.add(index)
+            description = f'{player.name} готовит парирование'
         elif kind == "adrenaline":
             player.haste=power
             description=f'Адреналин: ускорение на {power} с'
         else:
             target = self.players[duel.b if duel.a == index else duel.a]
+            if kind == 'opener' and duel.opening:
+                power += 12
+            power = self.parried_damage(duel,target,player,power)
             damage, absorbed = self.hit(target, power, index, pierce=kind == "pierce")
-            if kind == "vampire":
+            if kind == "vampire" and player.health > 0:
                 player.health = min(100, player.health + damage / 2)
             description = f"{player.name}: удар {damage} HP" + (f", броня −{absorbed}" if absorbed else "")
         self.notify(player, description)
@@ -473,6 +481,11 @@ class Match(ExpansionRules):
         if duel:
             duel.log.append(description)
             self.next_turn(duel)
+            if kind == 'hammer' and power and player.health > 0 and target.health > 0:
+                message = f'{target.name} пропускает ход после удара кувалдой'
+                duel.log.append(message)
+                self.notify(target,message)
+                self.next_turn(duel)
         self.resolve_deaths()
         self.check_winner()
         return True
@@ -557,11 +570,45 @@ class Match(ExpansionRules):
                 floor = terrain.ground_height(x,y,projectile.get('z',0)) if self.courses else 0
                 self.projectiles.append(dict(id=self.serial,kind='frag',fragment=True,owner=owner,x=x,y=y,z=max(floor+70,projectile.get('z',0)),vx=math.cos(angle)*2200,vy=math.sin(angle)*2200,vz=0,damage=12,remaining=650))
 
+    def step_ball(self,shot,dt):
+        # Small steps keep fast throws from crossing a player or thin wall in one tick.
+        steps = max(1,math.ceil((math.hypot(shot['vx'],shot['vy'],shot['vz'])+GRAVITY*dt)*dt/6))
+        step = dt/steps
+        for _ in range(steps):
+            shot['vz'] -= GRAVITY*step
+            bounced = False
+            for axis,velocity in (('x','vx'),('y','vy'),('z','vz')):
+                x,y,z = shot['x'],shot['y'],shot['z']
+                delta = shot[velocity]*step
+                if axis=='x':x += delta
+                elif axis=='y':y += delta
+                else:z += delta
+                floor = terrain.ground_height(x,y,shot['z']) if self.courses else 0
+                if z<floor+6 or self.blocked3d(x,y,z,6):
+                    shot[velocity] *= -.88
+                    bounced = True
+                else:
+                    shot[axis] += delta
+            if bounced:
+                shot['bounces'] -= 1
+                if shot['bounces'] == 0:return False
+            for target in self.players:
+                if target.index==shot['owner'] or not target.alive or target.duel is not None:continue
+                if (math.hypot(shot['x']-target.x,shot['y']-target.y)<RADIUS+6
+                        and target.z-6<=shot['z']<=target.z+BODY_HEIGHT+6):
+                    self.hit(target,shot['damage'],shot['owner'])
+                    self.event('confirm',shot['x'],shot['y'],shot['owner'],z=shot['z'],head=False)
+                    return False
+        return True
+
     def step_projectiles(self, dt):
         alive = []
         pending=list(self.projectiles);self.projectiles=[]
         for shot in pending:
-            grenade = shot["kind"] in ("grenade","frag") and not shot.get("fragment")
+            if shot['kind']=='ball':
+                if self.step_ball(shot,dt):alive.append(shot)
+                continue
+            grenade = shot["kind"] in ("grenade","frag","slime","fridge") and not shot.get("fragment")
             if grenade:
                 shot["fuse"] -= dt
                 for axis, velocity in (("x", "vx"), ("y", "vy")):
@@ -586,11 +633,17 @@ class Match(ExpansionRules):
                         shot['vz'] *= -.35
                     top=self.wall_top(index)+6
                     if old_z>=top and candidate<=top and circle_rect(shot['x'],shot['y'],6,self.walls[index]):floor=max(floor,top)
+                if shot['kind'] in ('slime','fridge') and candidate <= floor:
+                    kind = shot['kind']
+                    field = self.add_field(kind,self.players[shot['owner']],shot['x'],shot['y'],
+                                           power=shot['damage'],life=8 if kind=='slime' else 5,radius=300)
+                    field['z'] = floor-6
+                    continue
                 if candidate<floor:
                     shot['z']=floor
                     shot['vz']*= -.35
                 else:shot['z']=candidate
-                if shot["fuse"] <= 0:
+                if shot["fuse"] <= 0 and shot["kind"] in ("grenade","frag"):
                     self.blast(shot)
                 else:
                     alive.append(shot)
@@ -633,7 +686,19 @@ class Match(ExpansionRules):
                     self.add_field('fire',self.players[shot['owner']],shot['x'],shot['y'],5,3,130,source_z=shot['z'])
         self.projectiles = alive+self.projectiles
 
+    def parried_damage(self,duel,target,attacker,power):
+        if target.index not in duel.parrying:
+            return power
+        duel.parrying.remove(target.index)
+        remaining = 0 if self.rng.random()<.5 else (power+1)//2
+        duel.log.append(f'{target.name}: парирование, урон {power} → {remaining}')
+        if self.rng.random()<.5:
+            self.hit(attacker,power//2,target.index,retaliation=True)
+            duel.log.append(f'{target.name}: контрудар на {power//2}')
+        return remaining
+
     def next_turn(self, duel):
+        duel.opening = False
         self.turn_effects(duel)
         duel.turn = duel.b if duel.turn == duel.a else duel.a
         duel.timer = TURN_SECONDS
@@ -643,6 +708,10 @@ class Match(ExpansionRules):
         player = self.players[duel.turn]
         enemy = self.players[duel.b if duel.a == player.index else duel.a]
         priorities = (["medkit", "heal"] if player.health <= 65 else [])
+        priorities += ["hammer"]
+        if duel.opening:priorities.append("opener")
+        if player.index not in duel.parrying:priorities.append("parry")
+        priorities.append("opener")
         priorities += (["pierce"] if enemy.shield else [])
         priorities += ["antidote", "poison", "thorns", "theft", "automatic", "frag", "flamer", "hook", "airstrike", "rifle", "grenade", "heavy", "vampire", "attack", "pierce", "barrier", "shield", "heal", "medkit"]
         for kind in priorities:
@@ -1080,7 +1149,7 @@ class Bot:
             for slot,card in enumerate(bot.deck.hand):
                 kind=card['kind']
                 useful=((kind=='energy' and bot.stamina<45) or (kind=='cloak' and danger)
-                        or (kind in ('mine','slime','turret','fridge','illusion') and nearest is not None and distance<1000))
+                        or (kind in ('mine','trap','turret','illusion') and nearest is not None and distance<1000))
                 if useful and match.action(self.index,'card',slot):self.card_timer=1.5;break
         available=[c for c in match.loot+ [c for c in match.chests if c['cards'] and self.index not in c.get('inspected_by', ())] if c.get('z',0)>=0 and math.hypot(c['x']-zone['x'],c['y']-zone['y'])<zone['radius']-30]
         hunting = match.elapsed >= FIRST_AIRDROP_LANDING

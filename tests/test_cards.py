@@ -29,7 +29,7 @@ class CardRules(unittest.TestCase):
             self.assertEqual(len({c['id'] for c in cards}),50)
             if CARDS[kind].minimum<CARDS[kind].maximum:self.assertGreater(len({c['power'] for c in cards}),1)
             self.assertTrue(all(template.minimum<=c['power']<=template.maximum for c in cards))
-        self.assertEqual(RANGED,{'rifle','grenade','automatic','frag','flamer','hook','airstrike'})
+        self.assertEqual(RANGED,{'rifle','grenade','automatic','frag','flamer','hook','airstrike','slime','fridge','ball'})
         self.assertFalse({'pistol','shotgun','carbine'} & CARDS.keys())
 
     def test_attack_value_armor_discard_and_turn(self):

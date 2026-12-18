@@ -92,6 +92,24 @@ class TPSTests(unittest.TestCase):
         self.assertEqual(world.chests[19]['root'], large)
         self.assertLess(world.chests[19]['lid'].getP(), 0)
 
+    def test_ground_card_refreshes_when_id_reused(self):
+        world = self.app.world
+        item = dict(id=99999,kind='attack',power=20,x=4800,y=3600)
+        state = dict(self.app.hud.state,loot=[item])
+        world.update(state,0)
+        original = world.loot[item['id']][0]
+        item.update(kind='heal',power=25)
+        world.update(state,0)
+        refreshed = world.loot[item['id']][0]
+        self.assertTrue(original.isEmpty())
+        self.assertEqual(refreshed.getPythonTag('card-value'),('heal',25))
+        world.update(state,0)
+        self.assertEqual(world.loot[item['id']][0],refreshed)
+        self.app.hud.connection_token += 1
+        world.update(state,0)
+        self.assertTrue(refreshed.isEmpty())
+        self.assertEqual(world.loot[item['id']][0].getPythonTag('card-value'),('heal',25))
+
     def test_mouse_look_changes_yaw_and_limits_pitch(self):
         self.app.look_delta(100,100)
         self.assertAlmostEqual(self.app.yaw,347)

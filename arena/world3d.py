@@ -58,7 +58,7 @@ def update_projectile_models(shapes,root,nodes,projectiles):
         if key not in wanted:nodes.pop(key).removeNode()
     for shot in projectiles:
         if shot['id'] not in nodes:
-            grenade=shot['kind'] in ('grenade','frag') and not shot.get('fragment')
+            grenade=shot['kind'] in ('grenade','frag','slime','fridge','ball') and not shot.get('fragment')
             node=shapes.add(root,shape='sphere' if grenade else 'box',
                             scale=(.075,.075,.075) if grenade else (.025,.4,.025),
                             color=(1,.86,.5,1) if shot.get('basic') else rgba(CARDS[shot['kind']].color))
@@ -424,6 +424,7 @@ class World:
         card.setTwoSided(True)
         self.shapes.add(root,pos=(0,0,.07),scale=(.28,.22,.13),color=(.2,.26,.25,1))
         root.setPos(*position(item['x'],item['y']))
+        root.setPythonTag('card-value',(item['kind'],item['power']))
         return root,holder
 
     def update(self,state,dt,aim=None):
@@ -476,7 +477,7 @@ class World:
             firing=any(shot['owner']==index for shot in state.get('projectiles',[]))
             armed=self.hud.armed_card() if index==state['you'] else None
             rifle=bool(armed and armed['kind']=='rifle') or any(s['owner']==index and s['kind']=='rifle' for s in state.get('projectiles',[]))
-            grenade=bool(armed and armed['kind']=='grenade')
+            grenade=bool(armed and armed['kind'] in ('grenade','slime','fridge','ball'))
             actor['weapon'].show() if rifle else actor['weapon'].hide()
             actor['grenade'].show() if grenade else actor['grenade'].hide()
             if rifle or grenade:
@@ -495,6 +496,9 @@ class World:
             if key not in wanted:
                 self.loot.pop(key)[0].removeNode()
         for item in state['loot']:
+            existing = self.loot.get(item['id'])
+            if existing and existing[0].getPythonTag('card-value') != (item['kind'],item['power']):
+                self.loot.pop(item['id'])[0].removeNode()
             if item['id'] not in self.loot:self.loot[item['id']]=self.make_loot(item)
             node,holder=self.loot[item['id']]
             node.setPos(*position(item['x'],item['y'],item.get('z',0)/SCALE))
@@ -531,6 +535,9 @@ class World:
     def update_expansion(self,state):
         # Container IDs belong to one server and may repeat after a reconnect.
         if self.chest_connection != self.hud.connection_token:
+            for node,_ in self.loot.values():
+                node.removeNode()
+            self.loot.clear()
             for chest in self.chests.values():
                 chest['root'].removeNode()
             self.chests.clear()
@@ -590,6 +597,10 @@ class World:
                         for i in range(5):
                             a=i*math.tau/5
                             flame=self.shapes.add(root,shape='sphere',pos=(math.cos(a)*.5,math.sin(a)*.5,.45),scale=(.16,.16,.46),color=colors[kind]);flame.setTransparency(TransparencyAttrib.MAlpha);flame.setLightOff()
+                elif kind=='trap':
+                    for side in (-1,1):
+                        self.shapes.add(root,pos=(side*.15,0,.06),scale=(.08,.44,.12),color=(.58,.46,.31,1))
+                    self.shapes.add(root,pos=(0,0,.04),scale=(.3,.14,.08),color=(.33,.31,.26,1))
                 elif kind=='mine':
                     self.shapes.add(root,shape='cylinder',pos=(0,0,.07),scale=(.22,.22,.12),color=(.18,.22,.16,1));self.shapes.add(root,shape='sphere',pos=(0,0,.15),scale=(.04,.04,.04),color=(1,.16,.08,1)).setLightOff()
                 elif kind=='turret':
