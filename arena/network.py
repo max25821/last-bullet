@@ -12,7 +12,7 @@ import struct
 import threading
 import time
 
-from .engine import BOT_NAMES, PLAYER_COUNT, Bot, Match
+from .engine import BOT_NAMES, MAX_BOTS, PLAYER_COUNT, Bot, Match
 from .freeworld import FreeWorld
 from .discovery import CITY_DISCOVERY_PORT, advertise_city
 from . import VERSION
@@ -107,14 +107,14 @@ class Peer:
 
 
 class GameServer:
-    def __init__(self, host="0.0.0.0", port=PORT, seed=None,bot_count=8,*,city=False,discovery_port=CITY_DISCOVERY_PORT):
+    def __init__(self, host="0.0.0.0", port=PORT, seed=None,bot_count=MAX_BOTS,*,city=False,discovery_port=CITY_DISCOVERY_PORT):
         self.host, self.port = host, port
         self.city=city
         self.discovery_port=discovery_port
         self.discovery_socket=None
         self.discovery_thread=None
         self.match = FreeWorld(seed,online=True) if city else Match(seed)
-        self.bot_count=0 if city else max(0,min(8,int(bot_count)))
+        self.bot_count=0 if city else max(0,min(MAX_BOTS,int(bot_count)))
         self.bots = [] if city else [Bot(i, seed) for i in range(PLAYER_COUNT)]
         self.inbox = queue.Queue(maxsize=1024)
         self.peers = {}
@@ -126,7 +126,7 @@ class GameServer:
         if not city:self._population()
 
     def _population(self):
-        self.bot_count=min(self.bot_count,PLAYER_COUNT-len(self.peers))
+        self.bot_count=min(self.bot_count,self.match.capacity-len(self.peers))
         self.match.configure_population(set(self.peers),self.bot_count)
 
     def start(self):
@@ -134,7 +134,7 @@ class GameServer:
         try:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((self.host, self.port))
-            listener.listen(PLAYER_COUNT + 1)
+            listener.listen(self.match.capacity + 1)
             listener.settimeout(.25)
         except OSError:
             listener.close()
@@ -184,7 +184,9 @@ class GameServer:
             sock.settimeout(3)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             hello = receive_one(sock)
-            if hello.get("type") != "hello" or hello.get("protocol") != PROTOCOL:
+            arena_capacity = hello.get("arena_capacity", 9)
+            if hello.get("type") != "hello" or hello.get("protocol") != PROTOCOL or (
+                    not self.city and (type(arena_capacity) is not int or arena_capacity < self.match.capacity)):
                 sock.sendall(encode(dict(type="error", message=f"Разные версии игры. У хоста v{VERSION}; "
                                         "скачайте одинаковый новый архив и перезапустите игру на обоих ноутбуках.")))
                 sock.close()
@@ -226,9 +228,9 @@ class GameServer:
             return False
 
     def _join(self, sock, name):
-        free = next((index for index in range(PLAYER_COUNT) if index not in self.peers), None)
+        free = next((index for index in range(self.match.capacity) if index not in self.peers), None)
         if free is None or (not self.city and self.match.phase != "waiting"):
-            message = "Комната заполнена: все 9 мест заняты." if free is None else "Матч уже начался. Хосту нужно создать новую комнату и дождаться друзей до старта."
+            message = f"Комната заполнена: все {self.match.capacity} мест заняты." if free is None else "Матч уже начался. Хосту нужно создать новую комнату и дождаться друзей до старта."
             try:
                 sock.sendall(encode(dict(type="error", message=message)))
             except OSError:
@@ -264,12 +266,12 @@ class GameServer:
         elif kind == "ready" and not self.city:
             if peer.index == 0 and message.get("value") is True:
                 self._population()
-                for bot in self.bots:bot.path=[];bot.path_timer=0
+                for bot in self.bots:bot.reset_navigation()
                 self.match.start()
         elif kind=='settings' and not self.city:
             count=message.get('bots')
-            if peer.index==0 and self.match.phase in ('waiting','game_over') and type(count) is int and 0<=count<=8:
-                self.bot_count=min(count,PLAYER_COUNT-len(self.peers))
+            if peer.index==0 and self.match.phase in ('waiting','game_over') and type(count) is int and 0<=count<=MAX_BOTS:
+                self.bot_count=min(count,self.match.capacity-len(self.peers))
                 self._population()
         elif kind == "ping":
             stamp = message.get("stamp")
@@ -320,7 +322,7 @@ class GameServer:
                     for peer in list(self.peers.values()):
                         state = self.match.snapshot(peer.index)
                         state["connected"] = len(self.peers)
-                        state['settings']=dict(bots=self.bot_count,bot_limit=min(8,PLAYER_COUNT-len(self.peers)),capacity=PLAYER_COUNT)
+                        state['settings']=dict(bots=self.bot_count,bot_limit=min(self.match.capacity-1,self.match.capacity-len(self.peers)),capacity=self.match.capacity)
                         state['participants']=sum(p.active for p in self.match.players)
                         self._send(peer, state)
                 next_tick += 1 / 60
@@ -373,7 +375,7 @@ class Client:
         self.sock = socket.create_connection((host, port), timeout=3)
         try:
             self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            self.sock.sendall(encode(dict(type="hello", protocol=PROTOCOL, version=VERSION, name=name)))
+            self.sock.sendall(encode(dict(type="hello", protocol=PROTOCOL, arena_capacity=PLAYER_COUNT, version=VERSION, name=name)))
             response = receive_one(self.sock)
             if response.get("type") != "welcome":
                 raise RoomJoinError(response.get("message", "Не удалось войти в комнату"))

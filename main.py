@@ -3,6 +3,7 @@
 import argparse
 import sys
 
+from arena.engine import MAX_BOTS
 from arena.network import GameServer, PORT, check_connection, local_addresses
 
 
@@ -19,7 +20,7 @@ def main():
     mode.add_argument('--city-server',action='store_true',help='Сервер сетевого города без графического окна')
     parser.add_argument("--port", type=int, default=PORT, help="Порт для серверов без окна и --check")
     parser.add_argument("--name", default="Игрок", help="Имя игрока")
-    parser.add_argument('--bots',type=int,choices=range(9),default=8,help='Число ботов от 0 до 8')
+    parser.add_argument('--bots',type=int,choices=range(MAX_BOTS+1),default=MAX_BOTS,help=f'Число ботов от 0 до {MAX_BOTS}')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Порт должен быть от 1 до 65535")

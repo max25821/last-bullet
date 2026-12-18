@@ -9,6 +9,7 @@ from panda3d.core import ClockObject,Vec3,WindowProperties
 
 from .engine import BODY_HEIGHT,MUZZLE_HEIGHT,WORLD_H,WORLD_W,clamp,wall_height
 from .scene3d import Game3D
+from . import terrain
 from .ui import HEIGHT,WIDTH
 from .world3d import SCALE,position
 
@@ -25,6 +26,29 @@ def ray_box(origin,direction,low,high,limit):
         near=max(near,min(a,b));far=min(far,max(a,b))
         if near>far:return None
     return near if far>=0 else None
+
+
+def tunnel_ray_limit(origin,direction,limit):
+    """Clip the camera or aim ray to the walls, ramp or ceiling below grade."""
+    for tunnel in terrain.TUNNELS:
+        limit = passage_ray_limit(tunnel,origin,direction,limit)
+    return limit
+
+
+def passage_ray_limit(tunnel,origin,direction,limit):
+    low = Vec3(*position(tunnel.left-30,tunnel.south+30,terrain.TUNNEL_BOTTOM/SCALE-.3))
+    high = Vec3(*position(tunnel.right+30,tunnel.north-30,.01))
+    distance = ray_box(origin,direction,low,high,limit)
+    if distance is None:
+        return limit
+    while distance <= limit:
+        point = origin + direction*distance
+        if terrain.underground_solid(point.x*SCALE+WORLD_W/2,WORLD_H/2-point.y*SCALE,point.z*SCALE,4):
+            return max(0,distance-.08)
+        distance += .08
+        if distance > limit or any(point[i]<low[i]-.1 or point[i]>high[i]+.1 for i in range(3)):
+            break
+    return limit
 
 
 class Shooter3D(Game3D):
@@ -187,13 +211,14 @@ class Shooter3D(Game3D):
             if hand:self.hud.selected=(self.hud.selected+(1 if amount>0 else -1))%len(hand)
 
     def update_colliders(self,state):
-        heights=tuple(b['height'] for b in state.get('buildings',[]))
+        heights=tuple(state.get('wall_heights', ())) or tuple(b['height'] for b in state.get('buildings',[]))
         layout=(tuple(tuple(w) for w in state['walls']),heights)
         if layout==self._collider_layout:return
         self._collider_layout=layout
         self.colliders=[]
         for i,(x,y,w,h) in enumerate(state['walls']):
-            low=Vec3((x-WORLD_W/2)/SCALE,(WORLD_H/2-y-h)/SCALE,0)
+            base = terrain.STATION_CEILING if (x,y,w,h) == terrain.STATION_ROOF and state.get('arena_layout') == terrain.LAYOUT else 0
+            low=Vec3((x-WORLD_W/2)/SCALE,(WORLD_H/2-y-h)/SCALE,base/SCALE)
             height=heights[i] if heights else wall_height(i)
             high=Vec3((x+w-WORLD_W/2)/SCALE,(WORLD_H/2-y)/SCALE,height/SCALE)
             self.colliders.append((low,high))
@@ -207,7 +232,13 @@ class Shooter3D(Game3D):
         enemy=None
         if direction.z<-.0001:
             ground=-origin.z/direction.z
-            if ground>0:nearest=min(nearest,ground)
+            if ground>0:
+                point=origin+direction*ground
+                if (state.get('arena_layout') != terrain.LAYOUT or
+                    terrain.ground_height(point.x*SCALE+WORLD_W/2,WORLD_H/2-point.y*SCALE,0)==0):
+                    nearest=min(nearest,ground)
+        if state.get('arena_layout') == terrain.LAYOUT:
+            nearest=tunnel_ray_limit(origin,direction,nearest)
         for low,high in self.colliders:
             hit=ray_box(origin,direction,low,high,nearest)
             if hit is not None and hit<nearest:nearest=hit
@@ -278,8 +309,13 @@ class Shooter3D(Game3D):
         for low,high in self.colliders:
             hit=ray_box(self.camera_target,direction,low-Vec3(.12,.12,.12),high+Vec3(.12,.12,.12),safe)
             if hit is not None:safe=max(.45,hit-.1)
+        if state.get('arena_layout') == terrain.LAYOUT:
+            safe=tunnel_ray_limit(self.camera_target,direction,safe)
         camera=self.camera_target+direction*safe
-        camera.z=max(.18,camera.z)
+        floor = 0
+        if state.get('arena_layout') == terrain.LAYOUT:
+            floor = terrain.ground_height(camera.x*SCALE+WORLD_W/2,WORLD_H/2-camera.y*SCALE,camera.z*SCALE)
+        camera.z=max(floor/SCALE+.12,camera.z)
         self.camera.setPos(camera)
         self.camera.lookAt(camera+forward*10)
         wanted_fov=61 if self.ads else (84 if you.get('sprinting') else 79)

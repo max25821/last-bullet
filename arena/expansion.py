@@ -1,5 +1,6 @@
 """Server-owned containers, timed fields and the additional consumable cards."""
 import math
+from . import terrain
 from .cards import CARDS,MAX_HAND,MAX_SHIELD
 
 CHEST_CAPACITY = 12
@@ -23,11 +24,23 @@ class ExpansionRules:
         for p in self.players:
             if not p.active:continue
             nearby=[(p.x+160*math.cos(i*math.tau/8),p.y+160*math.sin(i*math.tau/8)) for i in range(8)]
-            spots.append(next(((x,y) for x,y in nearby if not self.blocked(x,y,65) and self.line_clear(p.x,p.y,x,y)),self.free_point(150)))
+            spots.append(next(((x,y) for x,y in nearby if not self.blocked(x,y,65) and not terrain.in_water(x,y) and self.line_clear(p.x,p.y,x,y)),self.free_point(150)))
         spots += [self.free_point(150) for _ in range(27)]
         for x,y in spots:
             if self.blocked(x,y,65):x,y=self.free_point(150)
             self.add_chest(x, y, 1, 3)
+
+        roof = self.rng.choice(terrain.ROOFS)
+        x, y = terrain.center(roof)
+        chest = self.add_chest(x, y + 155, 3, 5, kind='large', z=self.platform_tops[roof])
+        minimum_power = {'heavy': 41, 'barrier': 50, 'medkit': 46}
+        kind = self.rng.choice(tuple(minimum_power))
+        premium = self.new_card(kind)
+        premium['power'] = self.rng.randint(minimum_power[kind], CARDS[kind].maximum)
+        support = self.rng.choice(('shield', 'heal')) if kind == 'heavy' else 'attack'
+        chest['cards'][:0] = [premium, self.new_card(support)]
+        self.add_chest(terrain.POCKET_END-65, terrain.POCKET_Y, 1, 3, z=terrain.TUNNEL_BOTTOM)
+        self.add_chest(*terrain.STATION_CHEST, 1, 3)
 
     def add_chest(self, x, y, minimum, maximum, **details):
         self.serial += 1
@@ -36,6 +49,7 @@ class ExpansionRules:
                                  k=self.rng.randint(minimum, maximum))
         chest['cards'] = [self.new_card(kind) for kind in kinds]
         self.chests.append(chest)
+        return chest
 
     def update_airdrops(self):
         if self.elapsed < self.next_landing - AIRDROP_DESCENT:
@@ -50,7 +64,8 @@ class ExpansionRules:
             distance = inner_radius * math.sqrt(self.rng.random())
             x = self.zone['x'] + distance * math.cos(angle)
             y = self.zone['y'] + distance * math.sin(angle)
-            if self.blocked(x, y, 65):
+            if (self.blocked(x,y,65) or terrain.in_water(x,y) or terrain.on_open_ramp(x,y)
+                    or terrain.at_station(x,y,65)):
                 continue
             if any(math.hypot(x-c['x'], y-c['y']) < 110 for c in self.chests):
                 continue
@@ -63,9 +78,16 @@ class ExpansionRules:
         choices=[c for c in self.chests if (identity is None or c['id']==identity)
                  and c.get('lands_at', 0) <= self.elapsed
                  and (not stocked_only or c['cards'])
-                 and player.z<40 and math.hypot(c['x']-player.x,c['y']-player.y)<240
-                 and self.line_clear(player.x,player.y,c['x'],c['y'])]
+                 and math.hypot(c['x']-player.x,c['y']-player.y)<240
+                 and self.chest_accessible(player, c)]
         return min(choices,key=lambda c:math.hypot(c['x']-player.x,c['y']-player.y)) if choices else None
+
+    def chest_accessible(self, player, chest):
+        x, y = chest['x'], chest['y']
+        if chest.get('z', 0) != 0:
+            return (player.grounded and player.z == chest['z']
+                    and self.ray_clear(player.x, player.y, player.z + 40, x, y, chest['z'] + 40))
+        return abs(player.z) < 40 and self.line_clear(player.x, player.y, x, y)
 
     def container_action(self,p,action,slot,expected,container):
         if p.duel is not None:return False
@@ -99,12 +121,16 @@ class ExpansionRules:
             chest['cards'].append(p.deck.hand.pop(slot));self.notify(p,'Карта оставлена в ящике.')
         return True
 
-    def add_field(self,kind,p,x=None,y=None,power=0,life=8,radius=300):
+    def add_field(self,kind,p,x=None,y=None,power=0,life=8,radius=300,source_z=None):
+        x,y = p.x if x is None else x,p.y if y is None else y
+        z = 0 if kind == 'airstrike' or not self.courses else terrain.ground_height(
+            x,y,p.z if source_z is None else source_z)
         if kind=='fire':
-            existing=next((f for f in self.fields if f['kind']=='fire' and f['owner']==p.index and math.hypot(f['x']-x,f['y']-y)<150),None)
+            existing=next((f for f in self.fields if f['kind']=='fire' and f['owner']==p.index
+                           and abs(f.get('z',0)-z)<100 and math.hypot(f['x']-x,f['y']-y)<150),None)
             if existing:existing['life']=max(existing['life'],life);return existing
         self.serial+=1
-        f=dict(id=self.serial,kind=kind,owner=p.index,x=p.x if x is None else x,y=p.y if y is None else y,
+        f=dict(id=self.serial,kind=kind,owner=p.index,x=x,y=y,z=z,
                power=power,life=life,radius=radius,timer=2,age=0)
         self.fields.append(f);return f
 
@@ -187,7 +213,7 @@ class ExpansionRules:
     def movement_factor(self,p):
         if p.frozen>0:return 0
         factors=[1-f['power']/100 for f in self.fields if f['kind'] in ('slime','fridge') and f['owner']!=p.index
-                 and math.hypot(p.x-f['x'],p.y-f['y'])<f['radius'] and p.z<120]
+                 and math.hypot(p.x-f['x'],p.y-f['y'])<f['radius'] and abs(p.z-f.get('z',0))<120]
         return min(factors,default=1)
 
     def step_expansion(self,dt):
@@ -207,23 +233,24 @@ class ExpansionRules:
             f['life']-=dt;f['age']+=dt
             owner=self.players[f['owner']]
             candidates=[p for p in self.players if p.alive and p.index!=f['owner'] and p.duel is None
-                        and math.hypot(p.x-f['x'],p.y-f['y'])<f['radius'] and p.z<180]
+                        and math.hypot(p.x-f['x'],p.y-f['y'])<f['radius'] and abs(p.z-f.get('z',0))<180]
             if f['kind']=='mine' and f['age']>1 and candidates:
-                self.blast(dict(x=f['x'],y=f['y'],z=0,owner=f['owner'],damage=f['power']));f['life']=0
+                self.blast(dict(x=f['x'],y=f['y'],z=f.get('z',0),owner=f['owner'],damage=f['power']));f['life']=0
             elif f['kind']=='airstrike' and f['life']<=0:
                 self.blast(dict(x=f['x'],y=f['y'],z=70,owner=f['owner'],damage=f['power'],radius=f['radius']))
             elif f['kind']=='fire':
                 for p in candidates:self.hit(p,5*dt,f['owner'],retaliation=True,quiet=True)
             elif f['kind']=='turret':
                 f['timer']-=dt
-                visible=[p for p in candidates if self.ray_clear(f['x'],f['y'],100,p.x,p.y,p.z+90)]
+                muzzle = f.get('z',0)+100
+                visible=[p for p in candidates if self.ray_clear(f['x'],f['y'],muzzle,p.x,p.y,p.z+90)]
                 if f['timer']<=0 and visible:
                     enemy=min(visible,key=lambda p:math.hypot(p.x-f['x'],p.y-f['y']))
                     # Independent projectile origin; the owner can move away or be eliminated.
                     class Gun:pass
-                    gun=Gun();gun.x,gun.y,gun.z,gun.index=f['x'],f['y'],-26,f['owner']
+                    gun=Gun();gun.x,gun.y,gun.z,gun.index=f['x'],f['y'],muzzle-126,f['owner']
                     angle=math.atan2(enemy.y-gun.y,enemy.x-gun.x)
-                    pitch=math.atan2(enemy.z+90-100,max(1,math.hypot(enemy.x-gun.x,enemy.y-gun.y)))
+                    pitch=math.atan2(enemy.z+90-muzzle,max(1,math.hypot(enemy.x-gun.x,enemy.y-gun.y)))
                     self.emit_projectile(gun,'turret',angle,pitch,f['power']);f['timer']=2
             if f['life']<=0:
                 if f['kind']=='fridge':

@@ -1,6 +1,7 @@
 import math
 import unittest
 from arena.engine import Bot, Match
+from arena import terrain
 from arena.cards import Deck,MAX_HAND
 
 
@@ -125,6 +126,7 @@ class ChestRules(RulesFixture,unittest.TestCase):
         self.a.bot = True
         self.a.deck = Deck([self.m.new_card('attack') for _ in range(MAX_HAND)])
         self.box.update(lands_at=30)
+        self.m.next_landing = 90  # The first scheduled drop is already in the fixture.
         self.m.elapsed = 22
         self.b.y = 4000
         ai.step(self.m, .05)
@@ -167,7 +169,7 @@ class ChestRules(RulesFixture,unittest.TestCase):
 
     def test_airdrop_descent_looting_and_rematch(self):
         self.m.build_chests()
-        self.assertTrue(all(1 <= len(c['cards']) <= 3 for c in self.m.chests))
+        self.assertTrue(all(1 <= len(c['cards']) <= 3 for c in self.m.chests if c.get('kind') != 'large'))
         count = len(self.m.chests)
         self.m.elapsed = 21
         self.m.step(.05)
@@ -208,5 +210,48 @@ class ChestRules(RulesFixture,unittest.TestCase):
         self.assertFalse(self.m.action(0, 'store_all', container=999))
         self.assertEqual(self.box['cards'], cards[8:] + cards[:6])
         self.assertEqual(self.a.deck.hand, cards[6:8])
+
+    def test_large_chest_generation_and_rematch(self):
+        bounds = {'heavy': (41,48), 'barrier': (50,58), 'medkit': (46,54)}
+        roofs, kinds, counts = set(), set(), set()
+        for _ in range(40):
+            self.m.build_chests()
+            chest, = (c for c in self.m.chests if c.get('kind') == 'large')
+            roof, = (r for r in terrain.ROOFS if r[0] <= chest['x'] <= r[0]+r[2]
+                     and r[1] <= chest['y'] <= r[1]+r[3])
+            self.assertEqual(chest['z'], self.m.platform_tops[roof])
+            premium, support, *filler = chest['cards']
+            kind = premium['kind']
+            low, high = bounds[kind]
+            self.assertTrue(low <= premium['power'] <= high)
+            self.assertIn(support['kind'], ('heal', 'shield') if kind == 'heavy' else ('attack',))
+            self.assertTrue(3 <= len(filler) <= 5)
+            roofs.add(roof)
+            kinds.add(kind)
+            counts.add(len(chest['cards']))
+        self.assertEqual(roofs, set(terrain.ROOFS))
+        self.assertEqual(kinds, set(bounds))
+        self.assertEqual(counts, {5,6,7})
+        self.m.phase = 'game_over'
+        self.m.start()
+        replacement, = (c for c in self.m.chests if c.get('kind') == 'large')
+        self.assertNotEqual(replacement['id'], chest['id'])
+
+    def test_large_chest_requires_landing_on_roof(self):
+        self.m.build_map()
+        chest, = (c for c in self.m.chests if c.get('kind') == 'large')
+        self.a.x, self.a.y = chest['x'], chest['y']
+        self.a.deck.hand = []
+        def visible():
+            return next(c for c in self.m.snapshot(0)['chests'] if c['id'] == chest['id'])
+        for z, grounded in [(0, True), (chest['z']-80, True), (chest['z'], False)]:
+            self.a.z, self.a.grounded = z, grounded
+            self.assertNotIn('cards', visible())
+            self.assertFalse(self.m.action(0, 'take_all', container=chest['id']))
+        self.a.grounded = True
+        cards = chest['cards'][:]
+        self.assertEqual(visible()['cards'], cards)
+        self.assertTrue(self.m.action(0, 'take_all', container=chest['id']))
+        self.assertEqual(self.a.deck.hand, cards)
 
 if __name__=='__main__':unittest.main()

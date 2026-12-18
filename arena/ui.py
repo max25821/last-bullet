@@ -13,7 +13,7 @@ import pygame as pg
 
 from .cards import CARDS, MAX_HAND, RANGED
 from .discovery import discover_cities
-from .engine import FLEE_COST, PLAYER_COUNT, WORLD_H, WORLD_W, ZONE_DELAY, clamp
+from .engine import FLEE_COST, MAX_BOTS, PLAYER_COUNT, WORLD_H, WORLD_W, ZONE_DELAY, clamp
 from .network import Client, GameServer, PORT, PROTOCOL, RoomJoinError, local_addresses
 from . import VERSION
 
@@ -27,7 +27,8 @@ LIME = (202, 244, 132)
 RED = (255, 126, 115)
 BLUE = (110, 198, 255)
 PLAYER_COLORS = (LIME, BLUE, (242, 195, 112), (194, 166, 255), (249, 147, 197),
-                 (96, 223, 201), (255, 174, 96), (163, 188, 230), (225, 229, 156))
+                 (96, 223, 201), (255, 174, 96), (163, 188, 230), (225, 229, 156),
+                 (238, 107, 112), (116, 204, 248), (221, 175, 140), (188, 140, 216))
 VIEW = pg.Rect(0, 0, WIDTH, HEIGHT)
 
 
@@ -71,7 +72,7 @@ class App:
         self.running = True
         self.page = "menu"
         self.name = "Игрок"
-        self.bot_count=8
+        self.bot_count=MAX_BOTS
         self.address = ""
         self.addresses = []
         self.focus = "name"
@@ -218,7 +219,7 @@ class App:
         pg.draw.line(self.canvas, LINE, (28, 93), (1412, 93))
         self.text("П К", 40, 30, 25, LIME, True)
         self.text("ПОСЛЕДНЯЯ КАРТА", 116, 31, 22, WHITE, True)
-        self.text(f"КАРТОЧНЫЕ ДУЭЛИ  /  ДО 9 ИГРОКОВ  /  v{VERSION}", 1396, 36, 13, MUTED, align="right")
+        self.text(f"КАРТОЧНЫЕ ДУЭЛИ  /  ДО {PLAYER_COUNT} ИГРОКОВ  /  v{VERSION}", 1396, 36, 13, MUTED, align="right")
 
     def menu(self):
         self.backdrop()
@@ -226,7 +227,7 @@ class App:
         self.text("ПОСЛЕДНЯЯ", 60, 193, 76, WHITE, True)
         self.text("КАРТА", 60, 275, 98, LIME, True)
         self.wrap("Собирай карты. Сблизился — играй один на один.\nСлучайные значения меняют каждую дуэль.",67,400,750,22,WHITE,31)
-        for x,label in ((67,'СЛУЧАЙНАЯ КАРТА'),(288,'LAN: MAC + WINDOWS'),(530,'0–8 БОТОВ НА ВЫБОР')):
+        for x,label in ((67,'СЛУЧАЙНАЯ КАРТА'),(288,'LAN: MAC + WINDOWS'),(530,f'0–{MAX_BOTS} БОТОВ НА ВЫБОР')):
             self.text(label, x, 494, 12, MUTED, True)
         # Three oversized collectible cards form the hero artwork.
         for i, (kind, angle) in enumerate((("attack", 12), ("shield", -2), ("heal", -14))):
@@ -249,7 +250,7 @@ class App:
         self.button((954,395,398,51),f'ТРЕНИРОВКА · БОТОВ: {self.bot_count}','practice')
         self.text(f'БОТОВ В НОВОЙ ИГРЕ: {self.bot_count}',956,459,11,MUTED,True)
         self.button((1226,452,55,25),'−','menu_bots_minus',enabled=self.bot_count>0,size=17)
-        self.button((1297,452,55,25),'+','menu_bots_plus',enabled=self.bot_count<8,size=17)
+        self.button((1297,452,55,25),'+','menu_bots_plus',enabled=self.bot_count<MAX_BOTS,size=17)
         self.button((954,490,194,49),'ГТА 6 · СОЛО','freeworld',size=14)
         self.button((1158,490,194,49),'ГТА 6 · СОЗДАТЬ ОНЛАЙН','city_host',size=12)
         pg.draw.line(self.canvas, LINE, (954, 550), (1352, 550))
@@ -419,7 +420,7 @@ class App:
         self.backdrop()
         state = self.state
         self.panel((330, 124, 780, 670))
-        self.text("ЛОББИ / ДЕВЯТЬ МЕСТ", 370, 152, 30, WHITE, True)
+        self.text(f"ЛОББИ / {len(state['players'])} МЕСТ", 370, 152, 30, WHITE, True)
         self.text("Пригласи друзей. Хост выбирает число ботов кнопками − / +.",370,198,17,MUTED)
         if self.server:
             address = f"{self.addresses[0] if self.addresses else '127.0.0.1'}:{self.server.port}"
@@ -433,16 +434,16 @@ class App:
         self.text("АДРЕС КОМНАТЫ", 389, 255, 12, MUTED, True)
         self.text(address, 1050, 249, 23, LIME, True, "right")
         for i, player in enumerate(state["players"]):
-            y = 308 + i * 33
-            self.panel((370, y, 700, 29), (27, 38, 47), None, 6)
+            y = 304 + i * 23
+            self.panel((370, y, 700, 22), (27, 38, 47), None, 6)
             active=player.get('active',True)
-            pg.draw.circle(self.canvas,PLAYER_COLORS[i] if active else LINE,(395,y+14),5)
-            self.text(player['name'] if active else 'Свободное место',416,y+5,15,WHITE if active else MUTED,True)
+            pg.draw.circle(self.canvas,PLAYER_COLORS[i] if active else LINE,(395,y+11),5)
+            self.text(player['name'] if active else 'Свободное место',416,y+2,15,WHITE if active else MUTED,True)
             tag=('БОТ' if player['bot'] else ('ТЫ / ХОСТ' if i==state['you']==0 else ('ТЫ' if i==state['you'] else 'В СЕТИ'))) if active else 'ПУСТО'
-            self.text(tag, 1050, y + 8, 11, MUTED, True, "right")
+            self.text(tag, 1050, y + 4, 11, MUTED, True, "right")
         humans = state.get("connected", 1)
-        settings=state.get('settings',{'bots':8,'bot_limit':8})
-        self.text(f"Людей: {humans} · Участников: {state.get('participants',9)} / {PLAYER_COUNT}",370,621,15,MUTED)
+        settings=state.get('settings',{'bots':MAX_BOTS,'bot_limit':MAX_BOTS})
+        self.text(f"Людей: {humans} · Участников: {state.get('participants',len(state['players']))} / {len(state['players'])}",370,621,15,MUTED)
         self.text(f"БОТОВ: {settings['bots']}",800,621,14,LIME,True)
         self.button((946,612,53,34),'−','room_bots_minus',enabled=state['you']==0 and settings['bots']>0,size=20)
         self.button((1017,612,53,34),'+','room_bots_plus',enabled=state['you']==0 and settings['bots']<settings['bot_limit'],size=20)
@@ -463,8 +464,9 @@ class App:
             alive = [p for p in state["players"] if p["alive"]]
             target = next((p for p in alive if p["index"] == self.spectating), alive[0] if alive else you)
         px, py = self.positions.get(target["index"], (target["x"], target["y"]))
-        cx = clamp(px - VIEW.w / 2, 0, WORLD_W - VIEW.w)
-        cy = clamp(py - VIEW.h / 2, 0, WORLD_H - VIEW.h)
+        map_w,map_h=state.get('world_size',(WORLD_W,WORLD_H))
+        cx = clamp(px - VIEW.w / 2, 0, map_w - VIEW.w)
+        cy = clamp(py - VIEW.h / 2, 0, map_h - VIEW.h)
         self.camera = cx, cy
         s = self.world
         s.fill((23, 35, 40))
@@ -474,7 +476,7 @@ class App:
             pg.draw.line(s, (30, 44, 47), (0, y - cy), (VIEW.w, y - cy))
         # Stable floor flecks, generated from coordinates rather than frame RNG.
         for i in range(500):
-            x, y = (i * 277 + 73) % WORLD_W - cx, (i * 157 + 45) % WORLD_H - cy
+            x, y = (i * 277 + 73) % map_w - cx, (i * 157 + 45) % map_h - cy
             pg.draw.line(s, (37, 53, 51), (x, y), (x + 4, y + 2), 2)
         self.text("СЕКТОР  /  07", 48 - cx, 42 - cy, 26, (55, 73, 71), True, surface=s)
         for x, y, w, h in state["walls"]:
@@ -574,9 +576,9 @@ class App:
         self.panel((1104, 116, 308, 570))
         alive = sum(p["alive"] for p in state["players"])
         self.text("ВЫЖИВШИЕ", 1124, 136, 14, MUTED, True)
-        self.text(f"{alive} / {PLAYER_COUNT}", 1392, 129, 25, LIME, True, "right")
+        self.text(f"{alive} / {len(state['players'])}", 1392, 129, 25, LIME, True, "right")
         for i, player in enumerate(state["players"]):
-            y = 178 + i * 25
+            y = 174 + i * 18
             color = PLAYER_COLORS[i] if player["alive"] else (85, 95, 99)
             pg.draw.circle(self.canvas, color, (1130, y + 8), 4)
             label = player["name"]
@@ -596,7 +598,8 @@ class App:
         self.text(f"{int(elapsed) // 60:02}:{int(elapsed) % 60:02}", 1392, 427, 18, WHITE, True, "right")
         mini = pg.Rect(1124, 469, 268, 151)
         pg.draw.rect(self.canvas, (13, 23, 29), mini, border_radius=5)
-        scale = min(mini.w / WORLD_W, mini.h / WORLD_H)
+        map_w,map_h=state.get('world_size',(WORLD_W,WORLD_H))
+        scale = min(mini.w / map_w, mini.h / map_h)
         clip = self.canvas.get_clip()
         self.canvas.set_clip(mini)
         zone = state["zone"]
@@ -763,7 +766,7 @@ class App:
         elif action in ("pass", "flee") and self.client:
             self.client.action(action, 0)
         elif action in ('menu_bots_minus','menu_bots_plus'):
-            self.bot_count=max(0,min(8,self.bot_count+(1 if action.endswith('plus') else -1)))
+            self.bot_count=max(0,min(MAX_BOTS,self.bot_count+(1 if action.endswith('plus') else -1)))
         elif action in ('room_bots_minus','room_bots_plus') and self.client and self.state:
             value=self.state.get('settings',{}).get('bots',0)+(1 if action.endswith('plus') else -1)
             self.client.configure_bots(value)
