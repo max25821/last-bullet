@@ -8,8 +8,8 @@ FIRST_AIRDROP_LANDING = 30
 AIRDROP_INTERVAL = 60
 AIRDROP_DESCENT = 8
 
-EXTRA=frozenset(('airstrike','mine','thorns','cloak','slime','automatic','frag','flamer','poison','antidote','hook','radar','energy','turret','theft','illusion','fridge'))
-WORLD_ONLY=frozenset(('mine','cloak','slime','radar','energy','turret','illusion','fridge'))
+EXTRA=frozenset(('airstrike','mine','thorns','cloak','slime','automatic','frag','flamer','poison','antidote','hook','radar','energy','turret','theft','illusion','fridge','ball','trap'))
+WORLD_ONLY=frozenset(('mine','cloak','slime','radar','energy','turret','illusion','fridge','ball','trap'))
 
 
 class ExpansionRules:
@@ -143,7 +143,7 @@ class ExpansionRules:
             self.notify(p,'Эта карта используется в дуэли.');return False
         if kind=='energy' and p.stamina>=100:
             self.notify(p,'Выносливость уже полная.');return False
-        if not duel and kind in ('airstrike','automatic','frag','flamer','hook'):
+        if not duel and kind in ('airstrike','automatic','frag','flamer','hook','slime','fridge','ball'):
             if p.shot_cooldown>0:return False
             if type(angle) not in (int,float) or not math.isfinite(angle):return False
             if type(pitch) not in (int,float) or not math.isfinite(pitch):return False
@@ -156,12 +156,12 @@ class ExpansionRules:
                 self.add_field('airstrike',p,x,y,power,1.2,350)
             else:self.shoot(p,kind,angle,pitch,power)
         elif not duel:
-            if kind in ('mine','slime','turret','fridge') and (p.z>40 or self.blocked(p.x,p.y,8)):return False
+            if kind in ('mine','turret','trap') and (p.z>40 or self.blocked(p.x,p.y,8)):return False
             if kind=='cloak':p.cloak=power
             elif kind=='radar':p.radar=power
             elif kind=='energy':p.stamina=min(100,p.stamina+power);p.sprint_exhausted=False
             else:
-                spec={'mine':(60,100),'slime':(8,300),'turret':(15,1400),'illusion':(power,50),'fridge':(5,300)}
+                spec={'trap':(60,55),'mine':(60,100),'turret':(15,1400),'illusion':(power,50)}
                 life,radius=spec[kind]
                 self.add_field(kind,p,power=power,life=life,radius=radius)
         else:
@@ -176,18 +176,23 @@ class ExpansionRules:
                 return dict(stolen=stolen)
             else:
                 multiplier={'automatic':3,'frag':2,'hook':3}.get(kind,1)
-                self.hit(enemy,power*multiplier,p.index)
+                damage = self.parried_damage(duel,enemy,p,power*multiplier)
+                if not damage:return True
+                self.hit(enemy,damage,p.index)
                 if kind=='poison' and not enemy.antidote:
                     enemy.poison_turns=4;enemy.poison_owner=p.index
                 if kind=='flamer':enemy.flame_turns=4;enemy.flame_owner=p.index
         return True
 
     def emit_projectile(self,p,kind,angle,pitch,power):
-        speeds={'rifle':(6500,5000),'automatic':(5800,3500),'hook':(2000,1200),'flamer':(1400,800),'grenade':(650,900),'frag':(650,900),'turret':(3500,1400)}
+        speeds={'ball':(1050,0),'rifle':(6500,5000),'automatic':(5800,3500),'hook':(2000,1200),'flamer':(1400,800),'slime':(650,900),'fridge':(650,900),'grenade':(650,900),'frag':(650,900),'turret':(3500,1400)}
+        lift = 390 if kind=='ball' else 270 if kind in ('grenade','frag','slime','fridge') else 0
         speed,distance=speeds[kind];self.serial+=1
         self.projectiles.append(dict(id=self.serial,kind=kind,owner=p.index,x=p.x,y=p.y,z=p.z+126,
             vx=math.cos(angle)*math.cos(pitch)*speed,vy=math.sin(angle)*math.cos(pitch)*speed,
-            vz=math.sin(pitch)*speed+(270 if kind in ('grenade','frag') else 0),damage=power,remaining=distance,fuse=1.0))
+            vz=math.sin(pitch)*speed+lift,damage=power,remaining=distance,fuse=1.0))
+
+        if kind=='ball':self.projectiles[-1]['bounces'] = 7
 
     def turn_effects(self,duel):
         outgoing=duel.turn
@@ -236,6 +241,14 @@ class ExpansionRules:
                         and math.hypot(p.x-f['x'],p.y-f['y'])<f['radius'] and abs(p.z-f.get('z',0))<180]
             if f['kind']=='mine' and f['age']>1 and candidates:
                 self.blast(dict(x=f['x'],y=f['y'],z=f.get('z',0),owner=f['owner'],damage=f['power']));f['life']=0
+            elif f['kind']=='trap' and f['age']>=1:
+                feet = [p for p in candidates if p.grounded and abs(p.z-f['z'])<30]
+                if feet:
+                    target = min(feet,key=lambda p:math.hypot(p.x-f['x'],p.y-f['y']))
+                    self.hit(target,f['power'],owner.index)
+                    target.frozen = max(target.frozen,2.5)
+                    self.notify(target,'Капкан! Движение заблокировано на 2,5 с.')
+                    f['life'] = 0
             elif f['kind']=='airstrike' and f['life']<=0:
                 self.blast(dict(x=f['x'],y=f['y'],z=70,owner=f['owner'],damage=f['power'],radius=f['radius']))
             elif f['kind']=='fire':

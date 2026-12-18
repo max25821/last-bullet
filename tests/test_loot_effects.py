@@ -1,5 +1,6 @@
 import math
 import unittest
+from unittest.mock import patch
 from arena.engine import Bot, Match
 from arena import terrain
 from arena.cards import Deck,MAX_HAND
@@ -23,6 +24,66 @@ class RulesFixture:
 
 
 class ExtraCards(RulesFixture,unittest.TestCase):
+    def test_trap_catches_one_grounded_enemy_once(self):
+        self.use('trap',8)
+        self.b.x,self.b.y=self.a.x,self.a.y
+        self.advance(.5)
+        self.assertEqual(self.b.health,100)
+        self.advance(.55)
+        self.assertEqual((self.a.health,self.b.health),(100,92))
+        self.assertEqual(self.m.movement_factor(self.b),0)
+        self.assertFalse(self.m.fields)
+        self.advance(2.55)
+        self.assertEqual(self.m.movement_factor(self.b),1)
+
+    def test_ball_hits_after_wall_bounce_and_expires_on_miss(self):
+        self.m.walls=[(1170,900,20,200)]
+        self.b.x,self.b.y=935,1000
+        self.use('ball',22,angle=0,pitch=0)
+        self.advance(.65)
+        self.assertEqual(self.b.health,78)
+        self.assertFalse(self.m.projectiles)
+        self.use('ball',22,angle=math.pi/2,pitch=0)
+        shot=self.m.projectiles[0]
+        self.advance(9)
+        self.assertEqual(shot['bounces'],0)
+        self.assertFalse(self.m.projectiles)
+
+    def test_opener_bonus_only_on_first_duel_turn(self):
+        self.use('opener',20,duel=True)
+        self.assertEqual(self.b.health,68)
+        self.give(self.b,'opener',20)
+        self.assertTrue(self.m.action(1,'card',0))
+        self.assertEqual(self.a.health,80)
+
+    def test_parry_independent_block_and_counter(self):
+        for block_roll in (.1,.9):
+            for counter_roll in (.1,.9):
+                with self.subTest(block=block_roll,counter=counter_roll):
+                    self.use('parry',duel=True)
+                    self.a.health=self.b.health=100
+                    self.give(self.b,'attack',21)
+                    with patch.object(self.m.rng,'random',side_effect=[block_roll,counter_roll]):
+                        self.assertTrue(self.m.action(1,'card',0))
+                    self.assertEqual(self.a.health,100 if block_roll<.5 else 89)
+                    self.assertEqual(self.b.health,90 if counter_roll<.5 else 100)
+                    self.assertFalse(self.m.duels[self.a.duel].parrying)
+
+    def test_hammer_spends_one_card_and_skips_one_enemy_turn(self):
+        hammer = self.give(self.a,'hammer',16)
+        self.assertFalse(self.m.action(0,'card',0))
+        self.assertEqual(self.a.deck.hand,[hammer])
+        self.m.begin_duel(self.a,self.b)
+        duel = self.m.duels[self.a.duel]
+        duel.turn = self.a.index
+        self.b.shield = 20
+        self.assertTrue(self.m.action(0,'card',0))
+        self.assertEqual((self.b.health,self.b.shield),(100,4))
+        self.assertEqual(duel.turn,self.a.index)
+        self.assertFalse(self.a.deck.hand)
+        self.assertTrue(self.m.action(0,'pass'))
+        self.assertEqual(duel.turn,self.b.index)
+
     def test_cloak_blocks_contact_but_expires(self):
         self.use('cloak',4);self.b.y=1100;self.a.cooldown=self.b.cooldown=0
         self.advance(3.8);self.assertIsNone(self.a.duel)
@@ -83,7 +144,14 @@ class ExtraCards(RulesFixture,unittest.TestCase):
         self.use('hook',5,angle=0,pitch=0);self.advance(.4)
         self.assertIsNotNone(self.a.duel);self.assertEqual(self.a.duel,self.b.duel)
     def test_fridge_slows_then_freezes_only_remaining_enemies(self):
-        self.use('fridge',5);self.b.x,self.b.y=1100,1000
+        self.use('fridge',5,angle=0,pitch=0)
+        self.assertFalse(self.m.fields)
+        for _ in range(60):
+            self.m.step_projectiles(.05)
+            if self.m.fields:break
+        field, = self.m.fields
+        self.assertGreater(field['x'],self.a.x+100)
+        self.b.x,self.b.y=field['x'],field['y']
         self.assertAlmostEqual(self.m.movement_factor(self.b),.95);self.assertEqual(self.m.movement_factor(self.a),1)
         self.advance(5.05);self.assertGreater(self.b.frozen,2.9);self.assertEqual(self.m.movement_factor(self.b),0)
         self.advance(3.1);self.assertEqual(self.b.frozen,0)

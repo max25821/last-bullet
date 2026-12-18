@@ -170,10 +170,15 @@ class App:
         x, y = center
         s = size
         codes={'airstrike':'A','mine':'!','thorns':'S','cloak':'C','slime':'~','automatic':'3','frag':'8','flamer':'F','poison':'P','antidote':'+','hook':'J','radar':'R','energy':'E','turret':'T','theft':'?','illusion':'I','fridge':'*'}
+        codes.update(opener='1',parry='X',ball='O',trap='W')
         if kind in codes:
             pg.draw.circle(surface,color,(round(x),round(y)),max(2,round(s)),width)
             glyph=pg.font.Font(None,max(12,round(s*1.55))).render(codes[kind],True,color)
             surface.blit(glyph,glyph.get_rect(center=(round(x),round(y))))
+        elif kind=='hammer':
+            pg.draw.line(surface,color,(x-s*.65,y+s*.85),(x+s*.35,y-s*.45),width)
+            pg.draw.polygon(surface,color,[(x-s*.25,y-s*.8),(x+s*.12,y-s*1.1),
+                                           (x+s,y-s*.38),(x+s*.65,y-s*.02)])
         elif kind=='rifle':
             pg.draw.lines(surface,color,False,[(x-s*1.2,y+s*.35),(x-s*.65,y),(x+s*.45,y),
                                               (x+s*.45,y-s*.25),(x-s*.65,y-s*.25),
